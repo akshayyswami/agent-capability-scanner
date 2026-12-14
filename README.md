@@ -11,7 +11,7 @@ An AI agent security scanner for teams building LLM apps in Python: it is being 
 
 ## The number
 
-Precision and recall are not measured yet: the scanner is not built. What exists is the test it will be measured on.
+Precision and recall are not measured yet: the analyzer builds a capability graph but does not report findings yet. What exists is the graph and the test the findings will be measured on.
 
 - <!-- eval:faulty_apps -->10<!-- /eval --> small agent apps with a planted fault and <!-- eval:clean_apps -->10<!-- /eval --> twins without it, on the OpenAI SDK, the Anthropic SDK, Bedrock, LangGraph and an MCP server.
 - <!-- eval:labels -->14<!-- /eval --> labels. Every one is shown by running the app, not only asserted.
@@ -51,11 +51,32 @@ Replace this section with what leaves the machine and where it goes. If nothing 
 
 ## How it works
 
-One diagram, then a few short paragraphs.
+```mermaid
+flowchart LR
+    source[untrusted source] -->|flows-into| context[model context]
+    context -->|offers| tool[tool]
+    tool -->|does| effect[side effect]
+    tool -->|returns-to| context
+    context -->|drives| effect
+```
+
+The analyzer reads every `.py` file in a project with Python's `ast` module. It does not run or import the project.
+
+It evaluates each function with abstract values: an SDK client, a project function or class, a list or dict and what it holds, a literal string, data from an untrusted source, or model output. Arguments flow into parameters and return values flow back, across modules, methods, closures and `**kwargs`, with one level of call-site context so a helper shared by two callers keeps their data apart. It repeats until nothing changes.
+
+A table of known APIs says which calls are model calls (OpenAI, Anthropic, Bedrock, LangChain and LangGraph, MCP servers), which return untrusted content, which have side effects, and which register tools. A tool is linked to its code by a branch on the tool name, a dispatch table, a framework registration, or a function of the same name called with model output.
+
+For each side effect, the graph lists the arguments whose value comes from model output, so a command picked from a fixed table differs from one built from the model's text. What it cannot follow goes in `not_checked` with a file and line.
+
+`agent-capability-scanner graph PATH` prints the graph as JSON.
 
 ## Limits
 
-- There is no scanner yet. This repo currently holds the labeled apps and the scorer.
+- It does not report findings yet. It prints the capability graph; risky paths, guard checks and SARIF output are the next milestone.
+- Keys, internal hostnames and personal data flowing into prompts or logs are not traced yet.
+- Python only, and only the SDKs named above. A project that uses another agent framework or model SDK gets a `not_checked` entry for it, not a graph of that part.
+- A variable keeps every value it was ever given, and branch conditions are not evaluated, so the graph can show a flow that cannot happen at run time.
+- Names chosen at run time (`getattr` with a computed name, `globals()`, `importlib`) and code passed to `exec` are not followed. They are listed in `not_checked`.
 - The apps are small and written by one person. Good results on them would not show good results on a large codebase.
 - The stand-in calls one tool per conversation, so the runs do not test what repeated calls could do.
 - Some twins differ in obvious ways, such as `shell=True` or a confirmation prompt. A scanner that only matches such strings can score better than chance.

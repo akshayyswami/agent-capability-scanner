@@ -45,8 +45,8 @@ Deterministic analyzer (AST + rules) proposes candidate paths. The skill confirm
 ## Milestones
 
 - M1 (done 2026-12-14): corpus of 10 vulnerable apps + 10 safe twins, labels in `evals/faults.yaml`, each proven by running the app, scoring script tested in CI. CI itself has not run: the repo is not on GitHub.
-- M2: analyzer: tools, side effects, sources, call sites → capability graph JSON. It has to read both MCP server names, `MCPServer` (mcp 2.x, used by the corpus) and `FastMCP` (1.x).
-- M3: path finding, guard classification, SARIF output.
+- M2 (done 2026-12-14): analyzer: tools, side effects, sources, call sites → capability graph JSON (`agent-capability-scanner graph PATH`). It reads both MCP server names, `MCPServer` (mcp 2.x, used by the corpus) and `FastMCP` (1.x). Acceptance test: `tests/integration/test_corpus_graph.py` checks the graph of every sample app.
+- M3: path finding, guard classification, secrets and PII flowing into prompts or logs, SARIF output.
 - M4: skill verification pass, report, benchmark against 2 existing scanners, v0.1.0.
 
 ## Distribution

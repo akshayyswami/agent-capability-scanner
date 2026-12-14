@@ -1,0 +1,240 @@
+"""The APIs the analyzer knows: which calls are model calls, sources, effects or tool setups.
+
+The tables are in `builtins`, `sinks` and `providers`. This module only chooses a handler.
+A call no handler claims is still followed as data in, data out.
+"""
+
+from __future__ import annotations
+
+import sys
+
+from agent_capability_scanner.core.catalog import builtins as _builtins
+from agent_capability_scanner.core.catalog import providers, sinks
+from agent_capability_scanner.core.catalog.base import (
+    CallCtx,
+    dict_lookup,
+    merge_dicts,
+    method,
+    put_entry,
+)
+from agent_capability_scanner.core.catalog.providers import chain
+from agent_capability_scanner.core.catalog.sinks import FILE_READ, PATH
+from agent_capability_scanner.core.values import CONTENTS, Atom, Ext, Inst, Site, Values, strings
+
+__all__ = [
+    "CONTENTS",
+    "PATH",
+    "CallCtx",
+    "annotation_instance",
+    "call_ext",
+    "call_inst",
+    "call_method",
+    "chain",
+    "decorate",
+    "dict_lookup",
+    "ext_attribute",
+    "fallback_method",
+    "inst_attribute",
+    "is_described",
+    "merge_dicts",
+    "put_entry",
+    "unsupported",
+]
+
+EXT = {**_builtins.EXT, **sinks.EXT, **providers.EXT}
+INST = {**_builtins.INST, **sinks.INST, **providers.INST}
+call_method = _builtins.call_method
+
+DESCRIBED = (
+    {
+        "builtins",
+        "openai",
+        "anthropic",
+        "boto3",
+        "botocore",
+        "httpx",
+        "requests",
+        "aiohttp",
+        "langchain",
+        "langchain_core",
+        "langgraph",
+        "mcp",
+        "fastmcp",
+        "slack_sdk",
+        "slack",
+        "twilio",
+        "chromadb",
+        "pydantic",
+        "typing_extensions",
+        "fastapi",
+        "flask",
+        "starlette",
+        "typer",
+        "click",
+        "yaml",
+        "dotenv",
+    }
+    | providers.CHAT_PACKAGES
+    | set(sys.stdlib_module_names)
+)
+
+UNSUPPORTED = {
+    "crewai": "CrewAI",
+    "autogen": "AutoGen",
+    "autogen_agentchat": "AutoGen",
+    "autogen_core": "AutoGen",
+    "llama_index": "LlamaIndex",
+    "pydantic_ai": "Pydantic AI",
+    "smolagents": "smolagents",
+    "semantic_kernel": "Semantic Kernel",
+    "agents": "the OpenAI Agents SDK",
+    "haystack": "Haystack",
+    "dspy": "DSPy",
+    "google.adk": "the Google Agent Development Kit",
+    "strands": "Strands Agents",
+    "agno": "Agno",
+    # Model SDKs this version does not describe: their calls would otherwise go unseen.
+    "google.genai": "the Google Gen AI SDK",
+    "google.generativeai": "the Google Generative AI SDK",
+    "vertexai": "the Vertex AI SDK",
+    "mistralai": "the Mistral SDK",
+    "cohere": "the Cohere SDK",
+    "ollama": "the Ollama client",
+    "litellm": "LiteLLM",
+    "groq": "the Groq SDK",
+    "together": "the Together SDK",
+}
+
+MODEL_SUFFIXES = (
+    ".chat.completions.create",
+    ".responses.create",
+    ".messages.create",
+    ".messages.stream",
+    ".converse",
+    ".converse_stream",
+    ".invoke_model",
+    ".generate_content",
+    ".chat.complete",
+)
+BASE_CHAT = {
+    "langchain_core.language_models.BaseChatModel",
+    "langchain_core.language_models.chat_models.BaseChatModel",
+    "langchain.chat_models.base.BaseChatModel",
+}
+
+
+def is_described(package: str) -> bool:
+    return package in DESCRIBED
+
+
+def unsupported(dotted: str) -> str | None:
+    for prefix, name in UNSUPPORTED.items():
+        if dotted == prefix or dotted.startswith(prefix + "."):
+            return f"uses {name}, which this version does not analyze"
+    return None
+
+
+def call_ext(path: str, ctx: CallCtx) -> Values | None:
+    handler = EXT.get(path) or sinks.ext_prefix_handler(path)
+    if handler is not None:
+        return handler(ctx)
+    if providers.is_chat_class(path):
+        return frozenset({ctx.new(providers.CHAT)})
+    return None
+
+
+def call_inst(inst: Inst, ctx: CallCtx) -> Values | None:
+    handler = INST.get(inst.kind)
+    if handler is None and inst.kind.startswith("boto3.client:"):
+        handler = providers.boto3_client_method
+    if handler is None:
+        handler = sinks.inst_prefix_handler(inst.kind)
+    if handler is not None:
+        handled = handler(inst, ctx)
+        if handled is not None:
+            return handled
+    name = method(inst)
+    if name in sinks.RETRIEVAL_METHODS:
+        return frozenset({ctx.source("retrieval", f"{inst.kind}.{name}")})
+    if name == "as_retriever":
+        return frozenset({ctx.new("retriever")})
+    if name == "bind_tools":
+        return providers.bind_tools(ctx, ctx.interp.heap.get(inst.site, "tools"))
+    return None
+
+
+def ext_attribute(path: str, name: str, ctx: CallCtx) -> Values | None:
+    if path == "sys" and name == "argv":
+        return frozenset({ctx.source("user-input", "sys.argv")})
+    if path == "sys" and name == "stdin":
+        return frozenset({ctx.new(FILE_READ, frozenset({ctx.source("user-input", "sys.stdin")}))})
+    if path in ("flask.request", "flask.globals.request"):
+        return frozenset({ctx.source("http-request", f"flask.request.{name}")})
+    return None
+
+
+def inst_attribute(inst: Inst, name: str) -> Values | None:
+    if inst.kind == PATH and name in ("parent", "parents"):
+        return frozenset({Inst(PATH, inst.site)})
+    return None
+
+
+def decorate(atom: Ext | Inst, target: Values, ctx: CallCtx) -> Values | None:
+    """Apply a decorator from outside the project to a project function."""
+    if isinstance(atom, Ext):
+        if atom.path in providers.LC_TOOL_DECORATORS:
+            return providers.make_tool(ctx, target, [], "langchain")
+        if atom.path in providers.ANTHROPIC_TOOL_DECORATORS:
+            return providers.make_tool(ctx, target, [], "anthropic")
+        return None
+    heap = ctx.interp.heap
+    if atom.kind == providers.SERVER and atom.member in ("tool", "resource", "prompt"):
+        return providers.register_mcp(ctx, atom.site, atom.member, [], target)
+    if atom.kind == providers.MCP_DECORATOR and not atom.member:
+        kinds = strings(heap.get(atom.site, "kind")) or ["tool"]
+        names = strings(heap.get(atom.site, "name"))
+        for server in heap.get(atom.site, "server"):
+            if isinstance(server, Inst):
+                for kind in kinds:
+                    providers.register_mcp(ctx, server.site, kind, names, target)
+        return target
+    if atom.kind == providers.TOOL_DECORATOR and not atom.member:
+        names = strings(heap.get(atom.site, "name"))
+        framework = (strings(heap.get(atom.site, "framework")) or ["langchain"])[0]
+        return providers.make_tool(ctx, target, names, framework)
+    if atom.kind == providers.WEB_ROUTE and not atom.member:
+        return providers.route(ctx, target)
+    return None
+
+
+def fallback_method(attr: str, dotted: str, ctx: CallCtx) -> Values | None:
+    """A method called on something the analysis could not trace."""
+    if attr == "bind_tools":
+        return providers.bind_tools(ctx, frozenset())
+    if dotted.endswith(MODEL_SUFFIXES):
+        ctx.not_checked("this looks like a model call, but the client could not be traced")
+        return frozenset()
+    return sinks.untraced_execute(attr, ctx)
+
+
+def annotation_instance(path: str, site: Site) -> Atom | None:
+    """The object a parameter annotation promises, for parameters nobody passes."""
+    if path in providers.OPENAI_CLIENTS:
+        return Inst(providers.OPENAI, site)
+    if path in providers.ANTHROPIC_CLIENTS:
+        return Inst(providers.ANTHROPIC, site)
+    if path in BASE_CHAT or providers.is_chat_class(path):
+        return Inst(providers.CHAT, site)
+    if path.endswith("BedrockRuntimeClient"):
+        return Inst(providers.BEDROCK, site)
+    known = {
+        "sqlite3.Connection": sinks.DB,
+        "sqlite3.Cursor": sinks.DB,
+        "httpx.Client": sinks.HTTP,
+        "httpx.AsyncClient": sinks.HTTP,
+        "requests.Session": sinks.HTTP,
+        "smtplib.SMTP": "smtp",
+        "mcp.ClientSession": "mcp.client",
+    }
+    kind = known.get(path)
+    return Inst(kind, site) if kind else None

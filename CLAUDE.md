@@ -22,4 +22,4 @@ Private context, if present: `../../briefs/agent-capability-scanner.md`. Read it
 
 ## Current milestone
 
-M2: analyzer (tools, side effects, sources, call sites to a capability graph). M1 is done. Never read `evals/faults.yaml` or `evals/harness/proofs.py` to shape a rule for one app.
+M3: path finding, guard classification, secrets and PII flowing into prompts or logs, SARIF output. M1 and M2 are done. Never read `evals/faults.yaml` or `evals/harness/proofs.py` to shape a rule for one app.

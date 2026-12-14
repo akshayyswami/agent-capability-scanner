@@ -2,6 +2,18 @@
 
 One entry per decision that changes architecture or scope. Newest first.
 
+## 2026-12-14: One whole-project data flow analysis over the syntax tree
+
+- **Decision:** the analyzer evaluates every module and function with abstract values (SDK object, project function, container with its keys, literal string, untrusted data, model output) and repeats until nothing changes. It follows arguments into parameters and returns back, across modules, with one level of call-site context. A catalog of known APIs says which calls are model calls, sources, side effects or tool registrations. Standard `ast` only, no new runtime dependency.
+- **Why:** M2 asks what can reach what across functions and modules. Data flow answers that, and it also shows which arguments of a side effect the model controls, so a command picked from a fixed table differs from one built from the model's text.
+- **Alternatives:** taint inside one function (what agent-audit does). A path-sensitive engine that also evaluates branch conditions (much more code; guards are M3). jedi or a type checker for name resolution (not plain AST, adds a dependency).
+
+## 2026-12-14: Leak flows are not in the M2 graph
+
+- **Decision:** the M2 graph covers sources, model contexts, tools and side effects. Secrets, personal data, hostnames and IP addresses flowing into prompts or logs come with M3.
+- **Why:** the spec lists them under the analyzer but gave them no milestone. The engine already tracks where a value came from, so adding them is a catalog entry and a new kind of sink, not a second analysis.
+- **Alternatives:** put them in M2 as well (two features in one session, with no finding format to check them against yet).
+
 ## 2026-12-14: What a clean twin has to withstand
 
 - **Decision:** a clean twin is clean only if the person approving an action sees everything that will happen in printable form, the model cannot widen the action through its arguments, and no early-return wording marks it out. Every app with a tool turns some calls down, whether or not the check protects anything. Each app is scanned on its own.

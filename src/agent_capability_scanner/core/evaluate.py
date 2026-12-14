@@ -1,0 +1,357 @@
+"""Run the statements of one module body or one function in one context.
+
+Branch conditions are not decided: both arms run. What a condition depends on is kept as
+the "control" of the statements under it, so the graph can say whether the model decides
+if an effect happens. A test whose arm always leaves the block (an early return) controls
+the rest of the block too.
+"""
+
+from __future__ import annotations
+
+import ast
+
+from agent_capability_scanner.core import catalog
+from agent_capability_scanner.core.expressions import Expressions
+from agent_capability_scanner.core.interpreter import Args
+from agent_capability_scanner.core.values import (
+    ELEMENTS,
+    Atom,
+    Cls,
+    Ext,
+    Func,
+    Inst,
+    ListV,
+    Mod,
+    Obj,
+    Site,
+    Values,
+    model_taints,
+)
+
+
+class Walker(Expressions):
+    """Statements, imports and definitions."""
+
+    def run_module(self) -> None:
+        self.exec_block(self.frame.module.tree.body)
+
+    def run_function(self) -> None:
+        info = self.frame.info
+        assert info is not None  # noqa: S101 - run_function is only called for functions
+        key = self.frame.key
+        for name, values in self.interp.params[key].items():
+            self.store(name, frozenset(values))
+        for name, values in self.interp.defaults.get(info.qual, {}).items():
+            self.store(name, frozenset(values))
+        self.annotate_parameters()
+        returns = self.interp.returns[key]
+        if info.is_generator:
+            site = info.site
+            self.interp.add_to(returns, {ListV(Site(site.file, site.line, site.col, "yield"))})
+        if isinstance(info.node, ast.Lambda):
+            self.interp.add_to(returns, self.ev(info.node.body))
+        else:
+            self.exec_block(info.node.body)
+
+    def annotate_parameters(self) -> None:
+        """A parameter typed as a known client is that client, even if nobody passes one."""
+        info = self.frame.info
+        if info is None or isinstance(info.node, ast.Lambda):
+            return
+        spec = info.node.args
+        for arg in [*spec.posonlyargs, *spec.args, *spec.kwonlyargs]:
+            if arg.annotation is None:
+                continue
+            site = self.site(arg, "annotation")
+            found: set[Atom] = set()
+            for node in ast.walk(arg.annotation):
+                if not isinstance(node, ast.Name | ast.Attribute):
+                    continue
+                for atom in self.ev(node):
+                    if isinstance(atom, Ext):
+                        made = catalog.annotation_instance(atom.path, site)
+                        if made is not None:
+                            found.add(made)
+                    elif isinstance(atom, Cls):
+                        found.add(Obj(atom.qual, site))
+            if found:
+                self.store(arg.arg, frozenset(found))
+
+    # Blocks -----------------------------------------------------------------------------
+
+    def exec_block(self, body: list[ast.stmt]) -> None:
+        pushed = 0
+        for stmt in body:
+            test = self.exec_stmt(stmt)
+            if (
+                test is not None
+                and isinstance(stmt, ast.If)
+                and (_exits(stmt.body) or _exits(stmt.orelse))
+            ):
+                self.frame.control.append(test)
+                pushed += 1
+        del self.frame.control[len(self.frame.control) - pushed :]
+
+    def exec_stmt(self, stmt: ast.stmt) -> Values | None:
+        if isinstance(stmt, ast.Expr):
+            self.ev(stmt.value)
+        elif isinstance(stmt, ast.Assign):
+            values = self.ev(stmt.value)
+            for target in stmt.targets:
+                self.assign(target, values)
+        elif isinstance(stmt, ast.AnnAssign):
+            if stmt.value is not None:
+                self.assign(stmt.target, self.ev(stmt.value))
+        elif isinstance(stmt, ast.AugAssign):
+            self.aug_assign(stmt)
+        elif isinstance(stmt, ast.Return):
+            if stmt.value is not None and self.frame.info is not None:
+                self.interp.add_to(self.interp.returns[self.frame.key], self.ev(stmt.value))
+        elif isinstance(stmt, ast.If):
+            return self.exec_if(stmt)
+        elif isinstance(stmt, ast.For | ast.AsyncFor):
+            source = self.ev(stmt.iter)
+            self.assign(stmt.target, self.heap.iterate(source))
+            self.under(self.deep(source), [stmt.body, stmt.orelse])
+        elif isinstance(stmt, ast.While):
+            self.under(self.deep(self.ev(stmt.test)), [stmt.body, stmt.orelse])
+        elif isinstance(stmt, ast.With | ast.AsyncWith):
+            for item in stmt.items:
+                values = self.enter(self.ev(item.context_expr))
+                if item.optional_vars is not None:
+                    self.assign(item.optional_vars, values)
+            self.exec_block(stmt.body)
+        elif isinstance(stmt, ast.Try | ast.TryStar):
+            self.exec_block(stmt.body)
+            for handler in stmt.handlers:
+                self.ev(handler.type)
+                self.exec_block(handler.body)
+            self.exec_block(stmt.orelse)
+            self.exec_block(stmt.finalbody)
+        elif isinstance(stmt, ast.FunctionDef | ast.AsyncFunctionDef):
+            self.define_function(stmt)
+        elif isinstance(stmt, ast.ClassDef):
+            self.define_class(stmt)
+        elif isinstance(stmt, ast.Import | ast.ImportFrom):
+            self.do_import(stmt)
+        elif isinstance(stmt, ast.Raise):
+            self.ev(stmt.exc)
+            self.ev(stmt.cause)
+        elif isinstance(stmt, ast.Assert):
+            self.ev(stmt.test)
+        elif isinstance(stmt, ast.Match):
+            self.exec_match(stmt)
+        return None
+
+    def under(self, control: Values, blocks: list[list[ast.stmt]]) -> None:
+        self.frame.control.append(control)
+        for block in blocks:
+            self.exec_block(block)
+        self.frame.control.pop()
+
+    def exec_if(self, stmt: ast.If) -> Values:
+        test = self.deep(self.ev(stmt.test))
+        self.frame.control.append(test)
+        self.frame.guards.append(self.guards_of(stmt.test))
+        self.exec_block(stmt.body)
+        self.frame.guards.pop()
+        self.exec_block(stmt.orelse)
+        self.frame.control.pop()
+        return test
+
+    def guards_of(self, test: ast.expr) -> list[tuple[str, str]]:
+        """A comparison of model output with a literal names the tool this branch runs."""
+        if isinstance(test, ast.BoolOp):
+            return [pair for value in test.values for pair in self.guards_of(value)]
+        if not isinstance(test, ast.Compare) or len(test.ops) != 1:
+            return []
+        left, right, op = test.left, test.comparators[0], test.ops[0]
+        names: list[str] = []
+        other: ast.expr | None = None
+        if isinstance(op, ast.Eq):
+            if _is_str(right):
+                names, other = [_str(right)], left
+            elif _is_str(left):
+                names, other = [_str(left)], right
+        elif (
+            isinstance(op, ast.In)
+            and isinstance(right, ast.Tuple | ast.List | ast.Set)
+            and right.elts
+            and all(_is_str(e) for e in right.elts)
+        ):
+            names, other = [_str(e) for e in right.elts], left
+        if other is None:
+            return []
+        contexts = model_taints(self.deep(self.ev(other)))
+        return [(ctx, name) for ctx in sorted(contexts) for name in names]
+
+    def exec_match(self, stmt: ast.Match) -> None:
+        subject = self.ev(stmt.subject)
+        contexts = model_taints(self.deep(subject))
+        self.frame.control.append(self.deep(subject))
+        for case in stmt.cases:
+            names = _literal_patterns(case.pattern)
+            for node in ast.walk(case.pattern):
+                if isinstance(node, ast.MatchAs | ast.MatchStar) and node.name:
+                    self.store(node.name, subject | self.heap.iterate(subject))
+            self.ev(case.guard)
+            self.frame.guards.append([(ctx, name) for ctx in sorted(contexts) for name in names])
+            self.exec_block(case.body)
+            self.frame.guards.pop()
+        self.frame.control.pop()
+
+    def aug_assign(self, stmt: ast.AugAssign) -> None:
+        current = self.ev(stmt.target)
+        values = self.ev(stmt.value)
+        for atom in current:
+            if isinstance(atom, ListV):
+                self.interp.heap_add(atom.site, ELEMENTS, self.heap.iterate(values))
+        self.assign(stmt.target, self.binop(current, values, stmt.op, stmt))
+
+    def enter(self, values: Values) -> Values:
+        found: set[Atom] = set()
+        for atom in values:
+            if isinstance(atom, Obj):
+                methods = self.interp.class_attribute(atom.cls, "__enter__", atom)
+                methods |= self.interp.class_attribute(atom.cls, "__aenter__", atom)
+                if methods:
+                    found |= self.interp.call(self.frame, methods, Args(), None, atom.site)
+                    continue
+            found.add(atom)
+        return frozenset(found)
+
+    # Definitions ------------------------------------------------------------------------
+
+    def define_function(self, stmt: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
+        qual = self.project.quals[id(stmt)]
+        self.remember_defaults(qual, stmt.args)
+        scope = self.frame.key if self.frame.info is not None else None
+        values: Values = frozenset({Func(qual, scope=scope)})
+        for decorator in reversed(stmt.decorator_list):
+            values = self.decorate(decorator, values, stmt)
+        self.store(stmt.name, values)
+
+    def decorate(self, decorator: ast.expr, target: Values, stmt: ast.stmt) -> Values:
+        found = self.ev(decorator)
+        if not found:
+            return target
+        result: set[Atom] = set()
+        args = Args(pos=(target,))
+        for atom in sorted(found, key=repr):
+            if isinstance(atom, Func):
+                made = self.interp.call_function(self.frame, atom, args, self.site(decorator))
+                result |= made or target
+            elif isinstance(atom, Ext | Inst):
+                ctx = catalog.CallCtx(self.interp, self.frame, None, self.site(stmt), args)
+                handled = catalog.decorate(atom, target, ctx)
+                result |= target if handled is None else handled
+            else:
+                result |= target
+        return frozenset(result)
+
+    def define_class(self, stmt: ast.ClassDef) -> None:
+        qual = self.project.quals[id(stmt)]
+        bases: list[str] = []
+        external = self.interp.class_ext_bases.setdefault(qual, set())
+        for base in stmt.bases:
+            for atom in self.ev(base):
+                if isinstance(atom, Cls) and atom.qual not in bases:
+                    bases.append(atom.qual)
+                elif isinstance(atom, Ext):
+                    external.add(atom.path)
+        self.project.base_quals[qual] = tuple(bases)
+        for keyword in stmt.keywords:
+            self.ev(keyword.value)
+        env = self.interp.class_env.setdefault(qual, {})
+        self.frame.class_envs.append(env)
+        self.frame.class_quals.append(qual)
+        self.exec_block(stmt.body)
+        self.frame.class_envs.pop()
+        self.frame.class_quals.pop()
+        for decorator in stmt.decorator_list:
+            self.ev(decorator)
+        self.store(stmt.name, frozenset({Cls(qual)}))
+
+    # Imports ----------------------------------------------------------------------------
+
+    def do_import(self, stmt: ast.Import | ast.ImportFrom) -> None:
+        if isinstance(stmt, ast.Import):
+            for alias in stmt.names:
+                self._note_framework(alias.name, stmt)
+                if alias.asname:
+                    self.store(alias.asname, self.module_value(alias.name))
+                else:
+                    first = alias.name.split(".")[0]
+                    self.store(first, self.module_value(first))
+            return
+        if stmt.level:
+            base: str | None = self.project.relative(self.frame.module, stmt.level, stmt.module)
+        else:
+            base = stmt.module or ""
+            self._note_framework(base, stmt)
+            for alias in stmt.names:
+                # `from google import genai` names the package in the alias, not the module.
+                self._note_framework(f"{base}.{alias.name}", stmt)
+            base = self.project.resolve(base) if base else None
+            if base is None:
+                for alias in stmt.names:
+                    if alias.name != "*":
+                        path = f"{stmt.module}.{alias.name}"
+                        self.store(alias.asname or alias.name, frozenset({Ext(path)}))
+                return
+        if base is None:
+            return
+        for alias in stmt.names:
+            if alias.name == "*":
+                for name, values in self.interp.module_env.get(base, {}).items():
+                    if not name.startswith("_"):
+                        self.store(name, frozenset(values))
+                continue
+            self.store(alias.asname or alias.name, self.from_module(base, alias.name))
+
+    def module_value(self, dotted: str) -> Values:
+        resolved = self.project.resolve(dotted)
+        return frozenset({Mod(resolved) if resolved is not None else Ext(dotted)})
+
+    def from_module(self, module: str, name: str) -> Values:
+        found: set[Atom] = set()
+        sub = self.project.resolve(f"{module}.{name}" if module else name)
+        if sub is not None:
+            found.add(Mod(sub))
+        found |= self.interp.module_env.get(module, {}).get(name, set())
+        return frozenset(found)
+
+    def _note_framework(self, dotted: str, stmt: ast.stmt) -> None:
+        if self.project.resolve(dotted) is not None:
+            return
+        reason = catalog.unsupported(dotted)
+        if reason:
+            self.interp.not_checked(self.frame, self.site(stmt), reason)
+
+
+def _exits(body: list[ast.stmt]) -> bool:
+    if not body:
+        return False
+    last = body[-1]
+    if isinstance(last, ast.Return | ast.Raise | ast.Continue | ast.Break):
+        return True
+    if isinstance(last, ast.If):
+        return _exits(last.body) and _exits(last.orelse)
+    return False
+
+
+def _is_str(node: ast.expr) -> bool:
+    return isinstance(node, ast.Constant) and isinstance(node.value, str)
+
+
+def _str(node: ast.expr) -> str:
+    assert isinstance(node, ast.Constant)  # noqa: S101 - checked by _is_str
+    return str(node.value)
+
+
+def _literal_patterns(pattern: ast.pattern) -> list[str]:
+    if isinstance(pattern, ast.MatchValue) and _is_str(pattern.value):
+        return [_str(pattern.value)]
+    if isinstance(pattern, ast.MatchOr):
+        return [name for sub in pattern.patterns for name in _literal_patterns(sub)]
+    return []
