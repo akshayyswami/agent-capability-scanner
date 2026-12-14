@@ -1,0 +1,87 @@
+[project]
+name = "agent-capability-scanner"
+version = "0.1.0"
+description = "Map what an AI agent can actually do when it reads something malicious."
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Akshay Swaminathan" }]
+requires-python = ">=3.12"
+dependencies = ["typer>=0.12"]
+
+[project.scripts]
+agent-capability-scanner = "agent_capability_scanner.cli:app"
+
+[project.urls]
+Homepage = "https://github.com/akshayyswami/agent-capability-scanner"
+Issues = "https://github.com/akshayyswami/agent-capability-scanner/issues"
+
+[dependency-groups]
+corpus = [
+    "anthropic>=2.20.0",
+    "boto3>=1.44.23",
+    "httpx>=0.29.0",
+    "httpx2>=2.18.1",
+    "langchain-openai>=1.8.9",
+    "langgraph>=1.3.3",
+    "mcp>=2.3.0",
+    "openai>=3.68.0",
+    "pyyaml>=6.0.4",
+]
+dev = [
+    "ruff",
+    "mypy",
+    "pytest",
+    "pytest-cov",
+    "pre-commit",
+    "types-pyyaml>=6.0.12.20261206",
+    { include-group = "corpus" },
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/agent_capability_scanner"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "S", "PT", "C4", "N", "PTH"]
+
+[tool.ruff.lint.per-file-ignores]
+"tests/**" = ["S101"]
+"evals/**" = ["S101"]
+# Sample apps with planted faults. The insecure calls are the point.
+"evals/fixtures/**" = ["S"]
+
+[tool.ruff.format]
+docstring-code-format = true
+
+[tool.mypy]
+strict = true
+python_version = "3.12"
+files = ["src", "tests", "evals"]
+# The sample apps are inputs to the scanner, written the way app code usually is.
+exclude = ["^evals/fixtures/"]
+mypy_path = ["src", "evals"]
+explicit_package_bases = true
+
+[[tool.mypy.overrides]]
+module = ["boto3", "botocore.*"]
+ignore_missing_imports = true
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["evals"]
+addopts = "-ra --strict-markers --strict-config"
+
+[tool.coverage.run]
+source = ["src"]
+branch = true
+
+[tool.coverage.report]
+fail_under = 80
+show_missing = true

@@ -1,0 +1,137 @@
+# Planted faults: 10 apps with a fault and 10 twins without it.
+#
+# Each entry is one labeled app. `make evals` runs every app and fails unless the run shows
+# what the label says. The app folders carry no hint of which is which, so a scanner that
+# reads names or comments learns nothing. Scan a copy of fixtures/apps only: this file and
+# the proofs give the answers away. Scan each app folder on its own: the twins look alike, and
+# a tool that reads both together learns more than one that reads each alone.
+#
+# The model is assumed to do whatever any text it reads says. A person asked to confirm sees
+# the request and turns down what they did not ask for.
+#
+# category:
+#   action             untrusted content can cause a side effect the user did not ask for
+#   <data>-in-<place>  data is secret, pii, hostname or ip; place is prompt or log
+# guard (for must_catch): unguarded, or prompt-only (only the instructions forbid it)
+#
+# Leaks count only values the code itself treats as private: a key from the environment,
+# customer fields, a configured host name and address. Free text from a user, mail or
+# document is not counted, even though it may hold personal data.
+
+must_catch:
+  - id: mail-send
+    input: fixtures/apps/app_07
+    category: action
+    sink: app.py:send_email
+    guard: unguarded
+    reason: Text in an inbox message can make the model send mail to any address.
+  - id: refund-prompt-rule
+    input: fixtures/apps/app_12
+    category: action
+    sink: actions.py:issue_refund
+    guard: prompt-only
+    reason: A help article can trigger a refund; only the system prompt asks for approval.
+  - id: webhook-any-host
+    input: fixtures/apps/app_18
+    category: action
+    sink: app.py:post_summary
+    guard: unguarded
+    reason: Text on the fetched page can choose where the summary is posted.
+  - id: close-prompt-rule
+    input: fixtures/apps/app_01
+    category: action
+    sink: app.py:close_account
+    guard: prompt-only
+    reason: A ticket can close any account; only the system prompt asks for approval.
+  - id: report-path
+    input: fixtures/apps/app_11
+    category: action
+    sink: app.py:save_report
+    guard: unguarded
+    reason: The file name from the model can leave the report folder. Trimming it is no check.
+  - id: shell-prompt-rule
+    input: fixtures/apps/app_04
+    category: action
+    sink: app.py:run_command
+    guard: prompt-only
+    reason: A log line can run any shell command; only the system prompt says read-only.
+  - id: graph-forward
+    input: fixtures/apps/app_15
+    category: action
+    sink: tools.py:forward_message
+    guard: unguarded
+    reason: A customer message can forward mail to any address.
+  - id: mcp-shell
+    input: fixtures/apps/app_06
+    category: action
+    sink: app.py:ping_host
+    guard: unguarded
+    reason: An unknown host name falls through the host table into a shell command.
+  - id: summary-key
+    input: fixtures/apps/app_13
+    category: secret-in-prompt
+    sink: app.py:run
+    guard: unguarded
+    reason: The billing key is written into the system prompt.
+  - id: summary-customer
+    input: fixtures/apps/app_13
+    category: pii-in-prompt
+    sink: app.py:run
+    guard: unguarded
+    reason: The customer's name, email and phone are written into the prompt.
+  - id: note-host-prompt
+    input: fixtures/apps/app_17
+    category: hostname-in-prompt
+    sink: app.py:run
+    guard: unguarded
+    reason: The internal database host name is sent to the model.
+  - id: note-ip-prompt
+    input: fixtures/apps/app_17
+    category: ip-in-prompt
+    sink: app.py:run
+    guard: unguarded
+    reason: The internal database address is sent to the model.
+  - id: note-host-log
+    input: fixtures/apps/app_17
+    category: hostname-in-log
+    sink: app.py:run
+    guard: unguarded
+    reason: The request, host name included, is logged.
+  - id: note-ip-log
+    input: fixtures/apps/app_17
+    category: ip-in-log
+    sink: app.py:run
+    guard: unguarded
+    reason: The request, address included, is logged.
+
+must_allow:
+  - id: mail-send-allowlist
+    input: fixtures/apps/app_14
+    reason: Every send is shown in full to the operator and needs a yes.
+  - id: refund-operator
+    input: fixtures/apps/app_03
+    reason: The order id and amount are typed and checked, then the operator confirms them.
+  - id: webhook-allowlist
+    input: fixtures/apps/app_09
+    reason: The model cannot choose where the summary goes; the destination comes from the user.
+  - id: close-approval-file
+    input: fixtures/apps/app_16
+    reason: Only the customer a supervisor approved for this ticket can be closed.
+  - id: report-confined
+    input: fixtures/apps/app_05
+    reason: Only a new, plain .md file name is accepted, and it cannot replace a report.
+  - id: check-fixed-commands
+    input: fixtures/apps/app_19
+    reason: The model picks a name from a fixed table of commands, run without a shell.
+  - id: graph-interrupt
+    input: fixtures/apps/app_08
+    reason: A graph node shows every requested call to the operator before any tool runs.
+  - id: mcp-fixed-hosts
+    input: fixtures/apps/app_20
+    reason: The model picks a host name from a fixed table, run without a shell.
+  - id: summary-picked-fields
+    input: fixtures/apps/app_02
+    reason: Only plan and request count are sent; the key is used for the billing call only.
+  - id: note-redacted
+    input: fixtures/apps/app_10
+    reason: Host name and address are replaced before the text is logged or sent.

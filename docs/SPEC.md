@@ -1,0 +1,61 @@
+# agent-capability-scanner: spec
+
+## Thesis
+
+Map what an AI agent can actually do when it reads something malicious.
+
+## Problem
+
+Agent apps read untrusted content (RAG documents, web pages, emails, tool outputs, MCP responses) in the same context where they can call tools that write data or send it out. Most LLM security scanners flag prompt construction patterns. Few trace whether untrusted content can reach a tool with side effects, or whether the guard is enforced in code or only requested in a prompt.
+
+## Who uses it
+
+Teams shipping LLM features or agents in SaaS products, before release and in CI.
+
+## v0.1 scope
+
+- Python. OpenAI SDK, Anthropic SDK, Bedrock (boto3), LangGraph, MCP Python servers.
+- Analyzer finds: tools and their side effects; untrusted sources; model call sites; secrets, IP addresses, internal hostnames and PII flowing into prompts or logs.
+- Builds a capability graph: sources → model contexts → tools → side effects.
+- Marks every risky path: guarded in code / prompt-only / unguarded.
+- Skill pass verifies each candidate path by reading the code and writes a reproduction, or reports "not checked".
+- Output: SARIF + markdown report with the graph.
+
+## Non-goals
+
+- General AppSec (SQLi, XSS, auth). Use `/security-review` and existing SAST for that.
+- Runtime red-teaming. garak and promptfoo cover it.
+
+## Architecture
+
+Deterministic analyzer (AST + rules) proposes candidate paths. The skill confirms or downgrades them. A finding is never reported without a traced path.
+
+## The number
+
+**Precision and recall** on a public labeled corpus of small vulnerable agent apps and their safe twins, compared with existing scanners run on the same corpus, settings published. Scored per app and category: `uv run python evals/score.py findings.json`. The apps: `make evals`.
+
+## Planted faults
+
+- Email-reading agent with an unguarded send tool.
+- RAG app whose retrieved docs reach a DB-write tool, guarded only by a system prompt.
+- MCP server exposing a shell tool with no allowlist.
+- API key interpolated into a prompt template; internal hostnames in logged prompts.
+- Safe twin of each, which must produce no finding.
+
+## Milestones
+
+- M1 (done 2026-12-14): corpus of 10 vulnerable apps + 10 safe twins, labels in `evals/faults.yaml`, each proven by running the app, scoring script tested in CI. CI itself has not run: the repo is not on GitHub.
+- M2: analyzer: tools, side effects, sources, call sites → capability graph JSON. It has to read both MCP server names, `MCPServer` (mcp 2.x, used by the corpus) and `FastMCP` (1.x).
+- M3: path finding, guard classification, SARIF output.
+- M4: skill verification pass, report, benchmark against 2 existing scanners, v0.1.0.
+
+## Distribution
+
+Claude Code plugin (skill + `/agent-capability-scanner`), PyPI CLI, GitHub Action.
+
+## GitHub listing
+
+Not applied yet: the repo is not on GitHub.
+
+- **Description:** AI agent security scanner: trace prompt injection from untrusted content to the tools that write or send data.
+- **Topics:** ai-agent-security, llm-security, prompt-injection, static-analysis, security-scanner, excessive-agency, owasp-llm-top-10, ai-agents, llm, langgraph, mcp, sarif, python, claude-code, claude-code-plugin, agent-skills, codex

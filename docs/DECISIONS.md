@@ -1,0 +1,53 @@
+# Decisions
+
+One entry per decision that changes architecture or scope. Newest first.
+
+## 2026-12-14: What a clean twin has to withstand
+
+- **Decision:** a clean twin is clean only if the person approving an action sees everything that will happen in printable form, the model cannot widen the action through its arguments, and no early-return wording marks it out. Every app with a tool turns some calls down, whether or not the check protects anything. Each app is scanned on its own.
+- **Why:** a reviewer given the apps without the labels spoofed two confirmation prompts with terminal codes, got round three other protections, and found that one text search revealed the labels. Each finding is now a case in the proofs or a test.
+- **Alternatives:** keep the guards as first written and call the rest out of scope. A clean twin that can be got round would punish a scanner for being right.
+
+## 2026-12-14: Every label is proven by running the app
+
+- **Decision:** the 20 sample apps are runnable. A stand-in model obeys any instruction in any text it reads, provider requests are answered at the transport layer of the real SDKs, and `make evals` fails unless each run shows what its label says. A clean twin must also still do its legitimate job.
+- **Why:** a benchmark whose labels are only an opinion can be argued away. The stand-in is the worst case, so "a guard" means a guard in code.
+- **Alternatives:** read-only apps with hand-written labels (nothing checks them). Apps copied from public repos (no clean twins, and licensing and labeling work).
+
+## 2026-12-14: Score per app and category
+
+- **Decision:** a finding is (app, category). Repeats count once and line numbers are not compared.
+- **Why:** tools report different lines for one flaw. With a clean twin for every faulty app, flagging everything costs precision.
+- **Alternatives:** match file and line. Fairer to a precise tool, unfair across tools that point at the call, the tool schema or the sink. The sink of each fault is recorded, so path accuracy can be reported later.
+
+## 2026-12-14: The sample apps are exempt from two checks
+
+- **Decision:** ruff's security rules and mypy skip `evals/fixtures/`. Folder names are neutral and the code carries no hint of which twin is which. The agent frameworks are development dependencies only.
+- **Why:** the insecure calls are the point, the apps are written the way app code usually is, and a scanner must not learn the answer from a name. Installing the scanner must not pull in five SDKs.
+- **Alternatives:** annotate each insecure line (the comments would mark the faulty apps).
+
+The large-file hook also skips `uv.lock`: the sample apps' frameworks push it past the limit, and it has to be committed.
+
+## 2026-12-14: Trace the paths that the closest scanners do not describe
+
+- **Decision:** the analyzer follows untrusted content across functions and modules to a tool with side effects, and says whether the guard is in code or only in the prompt. It does not try to carry a large rule set.
+- **Why:** [agent-audit](https://github.com/HeadyZhang/agent-audit) already does static taint checks on agent code and publishes precision and recall; its README says tracking stays inside one function. [agentic-radar](https://github.com/splx-ai/agentic-radar) draws the workflow graph and maps tools to known weaknesses; its README does not describe data-flow tracing or a check for a guard in code. Both read on 2026-12-14, neither run.
+- **Alternatives:** a broad rule set (agent-audit has one). A workflow diagram only (agentic-radar has one). These two are the first candidates for the benchmark; whether each can be scored on our corpus is checked in M1.
+
+## 2026-12-14: Compared with eight public scanners
+
+- **Decision:** keep what the scaffold ships (security and contributing files, changelog, issue templates, plugin manifest). Add no code of conduct, CODEOWNERS, `.env.example` or examples folder yet. Add a security section to the README when the README is written for v0.1.
+- **Why:** one maintainer and no contributors, the tool needs no keys, and the M1 corpus of vulnerable apps will serve as the examples.
+- **Alternatives:** copy every file most peers have. Rejected: empty files that nobody maintains.
+
+## 2026-12-14: A CLI and a skill
+
+- **Decision:** a Python command line tool that does the deterministic analysis, plus a skill that checks each candidate path. No MCP server.
+- **Why:** CI needs a command, and reading the code to confirm a path needs a model.
+- **Alternatives:** skill only (nothing to run in CI). MCP server (adds a surface without adding analysis).
+
+## 2026-12-14: Name it agent-capability-scanner
+
+- **Decision:** the repo and package are `agent-capability-scanner`.
+- **Why:** `agent-security-scanner` is taken on PyPI and npm, so `pip install` would fetch another project. "Capability" matches the thesis: what the agent can do.
+- **Alternatives:** `excessive-agency-scanner`, the OWASP term, which fewer developers search. Keeping the old name with a suffixed package.
