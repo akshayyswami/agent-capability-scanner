@@ -17,9 +17,10 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from agent_capability_scanner.core.project import Skipped
-from agent_capability_scanner.core.record import ROOT, CtxKey, EffectEvent, SourceEvent
+from agent_capability_scanner.core.record import ROOT, EffectEvent, SourceEvent
 from agent_capability_scanner.core.tools import HOSTED_READERS, resolve
 from agent_capability_scanner.core.values import Atom, Func, Site, Taint, model_taints
+from agent_capability_scanner.core.watch import CtxKey
 
 if TYPE_CHECKING:
     from agent_capability_scanner.core.interpreter import Interpreter

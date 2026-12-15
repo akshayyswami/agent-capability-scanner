@@ -554,6 +554,8 @@ class Settings(BaseSettings):
         ("secret-in-log", "log.info(s.model_dump()['api_token'])"),
         ("secret-in-prompt", "say(json.dumps(s.model_dump(), indent=2))"),
         ("secret-in-log", "log.info(s.signing_key.get_secret_value())"),
+        # A field the class allows and does not declare.
+        ("secret-in-log", "log.info(s.mail_password)"),
         ("nothing", "log.info(s.signing_key)"),
         ("nothing", "log.info(s.model_dump(exclude={'api_token'}))"),
         ("nothing", "log.info(s.model_dump(include={'region'}))"),

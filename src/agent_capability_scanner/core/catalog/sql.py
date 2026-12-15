@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 from agent_capability_scanner.core.catalog.base import CallCtx
 from agent_capability_scanner.core.sensitive import field_kind
@@ -21,6 +22,10 @@ from agent_capability_scanner.core.values import (
     one_row,
     strings,
 )
+
+if TYPE_CHECKING:
+    from agent_capability_scanner.core.interpreter import Interpreter
+    from agent_capability_scanner.core.watch import Cells
 
 SELECT = re.compile(r"\bSELECT\s+(?:DISTINCT\s+|ALL\s+)?(.*?)\s+FROM\b", re.IGNORECASE | re.DOTALL)
 PLAIN = re.compile(r"(?:[\w$]+|\"[^\"]+\"|`[^`]+`|\[[^\]]+\])(?:\.(?:[\w$]+|\"[^\"]+\"|`[^`]+`))*")
@@ -70,19 +75,19 @@ def column_marks(ctx: CallCtx, sql: Values, cursor: Site) -> Values:
                 mark = ctx.interp.leak(ctx.frame, kind, ctx.site, name, "field")
                 found.add(Taint(mark.kind, mark.node, bound=ROWS))
     if found:
-        ctx.interp.add_to(ctx.frame.env.setdefault(_slot(cursor), set()), found)
+        ctx.interp.watch.grow(ctx.frame.env, _slot(cursor), found)
     return frozenset(found)
 
 
 def fetched(ctx: CallCtx, cursor: Site, name: str) -> Values:
     """The marks of what `cursor.execute` selected earlier in this function."""
-    marks = frozenset(ctx.frame.env.get(_slot(cursor), ()))
+    marks = ctx.interp.get(ctx.frame.env, _slot(cursor))
     return one_row(marks) if name in ONE_ROW else EMPTY if name in ONE_VALUE else marks
 
 
-def waiting(env: dict[str, set[Atom]], cursor: Site) -> Values:
+def waiting(interp: Interpreter, env: Cells[str], cursor: Site) -> Values:
     """The same for `for row in cursor`."""
-    return one_row(frozenset(env.get(_slot(cursor), ())))
+    return one_row(interp.get(env, _slot(cursor)))
 
 
 def stored_apart(ctx: CallCtx, sql: Values, parameters: Values) -> Values:

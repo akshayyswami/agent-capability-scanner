@@ -139,6 +139,12 @@ def register(table: dict[str, ExtHandler], *paths: str) -> Callable[[ExtHandler]
     return decorator
 
 
+def starts(path: str) -> list[str]:
+    """`a.b.c` gives `a`, `a.b` and `a.b.c`."""
+    parts = path.split(".")
+    return [".".join(parts[: count + 1]) for count in range(len(parts))]
+
+
 def method(inst: Inst) -> str:
     """The method name of a call on an outside object: `chat.completions.create` -> `create`."""
     return inst.member.rsplit(".", 1)[-1]
@@ -172,8 +178,7 @@ def merge_dicts(interp: Interpreter, site: Site, values: Values) -> None:
     """Copy every entry of the dicts in `values` into the dict at `site`."""
     for atom in values:
         if isinstance(atom, DictV):
-            for entry, cell in list(interp.heap.entries(atom.site).items()):
-                interp.heap_add(site, entry, frozenset(cell))
+            interp.heap.merge(site, atom.site)
         elif isinstance(atom, Taint):
             interp.heap_add(site, ANY_KEY, frozenset({atom}))
 

@@ -139,7 +139,7 @@ HIDDEN = "pydantic.secret"
 def is_settings(interp: Interpreter, cls: str) -> bool:
     return any(
         base.rsplit(".", 1)[-1] in SETTINGS
-        for part in interp.project.mro(cls)
+        for part in interp.mro(cls)
         for base in interp.class_ext_bases.get(part, ())
     )
 
@@ -148,7 +148,7 @@ def fill_settings(interp: Interpreter, frame: Frame, obj: Obj) -> None:
     """A pydantic settings class fills its fields from the environment when it is made."""
     if not is_settings(interp, obj.cls):
         return
-    for cls in interp.project.mro(obj.cls):
+    for cls in interp.mro(obj.cls):
         info = interp.project.classes.get(cls)
         for stmt in info.node.body if info else []:
             if not isinstance(stmt, ast.AnnAssign) or not isinstance(stmt.target, ast.Name):
@@ -175,11 +175,9 @@ def _hidden(inst: Inst, ctx: CallCtx) -> Values | None:
 INST[HIDDEN] = _hidden
 
 
-def settings_field(interp: Interpreter, frame: Frame, atom: Obj, name: str, site: Site) -> Values:
+def settings_field(interp: Interpreter, frame: Frame, cls: str, name: str, site: Site) -> Values:
     """A settings field the class does not declare in a way `fill_settings` can read."""
-    if interp.heap.get(atom.site, f"a:{name}") or not is_settings(interp, atom.cls):
-        return EMPTY
-    return env_value(interp, frame, [name], site)
+    return env_value(interp, frame, [name], site) if is_settings(interp, cls) else EMPTY
 
 
 @register(EXT, "getpass.getpass", "keyring.get_password")

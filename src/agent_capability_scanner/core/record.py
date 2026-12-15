@@ -11,102 +11,175 @@ from dataclasses import dataclass, field
 from agent_capability_scanner.core.values import (
     CONTENTS,
     ELEMENTS,
+    EMPTY,
     KEYS,
     Atom,
     DictV,
     Inst,
     ListV,
+    Meth,
     Obj,
     Site,
+    Sorted,
+    Str,
     Taint,
     Values,
     one_row,
+    union,
+    without_columns,
 )
+from agent_capability_scanner.core.watch import Cells, CtxKey, Watch
 
-# A function analysed for one call site: (function, call site, tag). A function nobody in
-# the project calls is analysed once with no call site, as an entry point.
-CtxKey = tuple[str, Site | None, str]
 ROOT = "entry"
 TOOL = "tool"
+# How many values `Heap` remembers something about before it forgets. This only bounds memory.
+MAX_REMEMBERED = 2_000_000
 
 
 class Heap:
     """The contents of dicts, lists and objects, by the site that creates them."""
 
-    def __init__(self) -> None:
-        self.cells: dict[Site, dict[str, set[Atom]]] = {}
-        # The same content by what `deep` asks for: marks held here, and objects held here.
-        self._marks: dict[Site, set[Taint]] = {}
-        self._links: dict[Site, set[Site]] = {}
-        self.version = 0
-        self._deep: dict[Site, frozenset[Taint]] = {}
-        self._deep_version = -1
+    def __init__(self, watch: Watch) -> None:
+        self.watch = watch
+        self.cells: dict[Site, Cells[str]] = {}
+        # Every mark has a number. A set of marks is an integer with those bits set, so that
+        # joining two sets is one operation.
+        self._numbers: dict[Taint, int] = {}
+        self._marks: list[Taint] = []
+        # The marks reachable from a site, and the sites that hold a link to it. Both are
+        # kept up to date by `add`, so `deep` never walks the heap.
+        self._reach: dict[Site, int] = {}
+        self._holders: dict[Site, set[Site]] = {}
+        # Which version of a dict was copied into another: (to, from).
+        self._merged: dict[tuple[Site, Site], int] = {}
+        self._sets: dict[int, frozenset[Taint]] = {}
+        # What was already worked out about a set of values.
+        self._sorted: dict[Values, Sorted] = {}
+        self._deep: dict[Values, frozenset[Taint]] = {}
+        self._methods: dict[tuple[Values, str], Values] = {}
+        self._remembered = 0
+
+    def _table(self, site: Site) -> Cells[str]:
+        table = self.cells.get(site)
+        if table is None:
+            table = self.cells[site] = Cells()
+        return table
 
     def get(self, site: Site, key: str) -> Values:
-        return frozenset(self.cells.get(site, {}).get(key, ()))
+        return self.watch.get(self._table(site), key) or EMPTY
 
-    def entries(self, site: Site) -> dict[str, set[Atom]]:
-        return self.cells.get(site, {})
+    def entries(self, site: Site) -> Cells[str]:
+        return self.watch.every(self._table(site))
 
-    def add(self, site: Site, key: str, values: Values) -> bool:
+    def merge(self, site: Site, source: Site) -> None:
+        """Copy every entry of one dict into another, unless that was done already."""
+        entries = self.entries(source)
+        version = entries.version
+        if self._merged.get((site, source)) != version:
+            for entry, values in list(entries.items()):
+                self.add(site, entry, values)
+            self._merged[site, source] = version
+
+    def add(self, site: Site, key: str, values: Values) -> None:
         if not values:
-            return False
-        cell = self.cells.setdefault(site, {}).setdefault(key, set())
-        if values <= cell:
-            return False
-        for atom in values - cell:
+            return
+        table = self._table(site)
+        before = table.get(key, EMPTY)
+        if not self.watch.grow(table, key, values):
+            return
+        marks = 0
+        for atom in values - before:
             if isinstance(atom, Taint):
-                self._marks.setdefault(site, set()).add(atom)
+                marks |= 1 << self._number(atom)
             elif isinstance(atom, ListV | DictV | Obj | Inst):
-                self._links.setdefault(site, set()).add(atom.site)
-        cell |= values
-        self.version += 1
-        return True
+                holders = self._holders.setdefault(atom.site, set())
+                if site not in holders:
+                    holders.add(site)
+                    marks |= self._reach.get(atom.site, 0)
+        self._spread(site, marks)
+
+    def _spread(self, site: Site, marks: int) -> None:
+        """Tell every site that leads to this one about new marks."""
+        todo = [(site, marks)]
+        while todo:
+            site, marks = todo.pop()
+            held = self._reach.get(site, 0)
+            new = marks & ~held
+            if new:
+                self._reach[site] = held | new
+                self._deep.clear()
+                self.watch.wrote(site)
+                todo += [(holder, new) for holder in self._holders.get(site, ())]
+
+    def _number(self, mark: Taint) -> int:
+        number = self._numbers.get(mark)
+        if number is None:
+            number = self._numbers[mark] = len(self._marks)
+            self._marks.append(mark)
+        return number
 
     def iterate(self, values: Values) -> Values:
         """What a for loop over these values can bind."""
-        found: set[Atom] = set()
-        for atom in values:
-            if isinstance(atom, ListV):
-                found |= self.get(atom.site, ELEMENTS)
-            elif isinstance(atom, DictV):
-                found |= self.get(atom.site, KEYS)
-            elif isinstance(atom, Inst):
-                found.add(atom)
-                found |= self.get(atom.site, CONTENTS)
-            elif isinstance(atom, Taint):
-                found.add(atom)
-        return one_row(frozenset(found))
+        kinds = self.sorted(values)
+        parts = [self.one_row(kinds.taints)]
+        parts += [self.one_row(self.get(atom.site, ELEMENTS)) for atom in kinds.lists]
+        parts += [self.one_row(self.get(atom.site, KEYS)) for atom in kinds.dicts]
+        parts += [self.one_row(self.get(atom.site, CONTENTS)) for atom in kinds.insts]
+        return union(*parts, kinds.insts)
+
+    def one_row(self, values: Values) -> Values:
+        return one_row(values) if values and self.sorted(values).columns else values
+
+    def without_columns(self, values: Values) -> Values:
+        return without_columns(values) if values and self.sorted(values).columns else values
 
     def deep(self, values: Values) -> frozenset[Taint]:
         """Every taint reachable from these values through containers and objects."""
-        if self._deep_version != self.version:
-            self._deep = {}
-            self._deep_version = self.version
-        found: set[Taint] = set()
-        for atom in values:
-            if isinstance(atom, Taint):
-                found.add(atom)
-            elif isinstance(atom, ListV | DictV | Obj | Inst):
-                found |= self._deep_site(atom.site)
-        return frozenset(found)
+        kinds = self.sorted(values)
+        self.watch.read_all(kinds.sites)
+        found = self._deep.get(values)
+        if found is None:
+            marks = 0
+            for mark in kinds.taints:
+                marks |= 1 << self._number(mark)
+            for site in kinds.sites:
+                marks |= self._reach.get(site, 0)
+            found = self._deep[values] = self._set_of(marks)
+        return found
 
-    def _deep_site(self, start: Site) -> frozenset[Taint]:
-        cached = self._deep.get(start)
-        if cached is not None:
-            return cached
-        found: set[Taint] = set()
-        seen = {start}
-        todo = [start]
-        while todo:
-            site = todo.pop()
-            found |= self._marks.get(site, set())
-            new = self._links.get(site, set()) - seen
-            seen |= new
-            todo.extend(new)
-        result = frozenset(found)
-        self._deep[start] = result
-        return result
+    def methods(self, values: Values, name: str) -> Values:
+        """`name` of the strings, lists and dicts among the values."""
+        found = self._methods.get((values, name))
+        if found is None:
+            kinds = self.sorted(values)
+            plain: list[Str | ListV | DictV] = [*kinds.texts, *kinds.lists, *kinds.dicts]
+            found = self._methods[values, name] = frozenset(Meth(atom, name) for atom in plain)
+        return found
+
+    def sorted(self, values: Values) -> Sorted:
+        """The values by type."""
+        found = self._sorted.get(values)
+        if found is None:
+            self._remembered += len(values)
+            if self._remembered > MAX_REMEMBERED:
+                self._sorted.clear()
+                self._deep.clear()
+                self._methods.clear()
+                self._remembered = len(values)
+            found = self._sorted[values] = Sorted(values)
+        return found
+
+    def _set_of(self, marks: int) -> frozenset[Taint]:
+        found = self._sets.get(marks)
+        if found is None:
+            held = []
+            left = marks
+            while left:
+                lowest = left & -left
+                held.append(self._marks[lowest.bit_length() - 1])
+                left ^= lowest
+            found = self._sets[marks] = frozenset(held)
+        return found
 
 
 @dataclass

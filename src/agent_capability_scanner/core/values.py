@@ -8,12 +8,14 @@ bounded by the size of the project and the analysis always ends.
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from typing import Literal
+from typing import Literal, NamedTuple
 
 
-@dataclass(frozen=True, slots=True, order=True)
-class Site:
-    """A place in the code. `tag` tells apart several things created by one expression."""
+class Site(NamedTuple):
+    """A place in the code. `tag` tells apart several things created by one expression.
+
+    A tuple, because nearly every step of the analysis looks something up by its site.
+    """
 
     file: str
     line: int
@@ -144,6 +146,71 @@ ANY_KEY = "*"
 KEYS = "@keys"
 ELEMENTS = "[]"
 CONTENTS = "~"
+
+
+def union(*parts: Values) -> Values:
+    """Join sets. When only one of them holds anything, that set itself is the answer."""
+    held = [part for part in parts if part]
+    if len(held) < 2:
+        return held[0] if held else EMPTY
+    return held[0].union(*held[1:])
+
+
+class Sorted:
+    """The values of one set by type, for the types the analysis goes through one by one.
+
+    A set never changes, so this is worked out once for each set. See `Heap.sorted`.
+    """
+
+    __slots__ = (
+        "columns",
+        "dicts",
+        "insts",
+        "lists",
+        "named",
+        "objects",
+        "sites",
+        "taints",
+        "texts",
+    )
+
+    def __init__(self, values: Values) -> None:
+        taints: list[Taint] = []
+        texts: list[Str] = []
+        lists: list[ListV] = []
+        dicts: list[DictV] = []
+        insts: list[Inst] = []
+        named: list[Ext | Cls | Mod] = []
+        objects: dict[str, list[Obj]] = {}
+        for atom in values:
+            if isinstance(atom, Taint):
+                taints.append(atom)
+            elif isinstance(atom, Str):
+                texts.append(atom)
+            elif isinstance(atom, ListV):
+                lists.append(atom)
+            elif isinstance(atom, DictV):
+                dicts.append(atom)
+            elif isinstance(atom, Inst):
+                insts.append(atom)
+            elif isinstance(atom, Obj):
+                objects.setdefault(atom.cls, []).append(atom)
+            elif isinstance(atom, Ext | Cls | Mod):
+                named.append(atom)
+        self.taints: frozenset[Taint] = frozenset(taints)
+        self.texts = tuple(texts)
+        self.lists = tuple(lists)
+        self.dicts = tuple(dicts)
+        self.insts: frozenset[Inst] = frozenset(insts)
+        self.named = tuple(named)
+        # Objects of the project, by class.
+        self.objects = objects
+        # Where the heap keeps what these values hold.
+        held: list[ListV | DictV | Inst | Obj] = [*lists, *dicts, *insts]
+        for same in objects.values():
+            held += same
+        self.sites = frozenset(atom.site for atom in held)
+        self.columns = any(is_column(mark) for mark in taints)
 
 
 def taints(values: Values) -> Values:

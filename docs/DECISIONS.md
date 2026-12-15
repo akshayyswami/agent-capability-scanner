@@ -2,6 +2,18 @@
 
 One entry per decision that changes architecture or scope. Newest first.
 
+## 2026-12-15: Repeated evaluations are left out, in the same order as before
+
+- **Decision:** the analysis still goes through all calling contexts in rounds, in a fixed order. It now skips a context when nothing that context has read was written since. `core/watch.py` keeps track of both. Where the last context to run decides a value, every context that sets it also counts as a reader of it. What can be reached from a container is updated with each write instead of being worked out again, and values are immutable sets, so going through the same set twice costs one pass.
+- **Why:** most evaluations found nothing new. The output must not depend on the change, and a few reads are not monotone (an exact key hides a loose one, a string counts as a constant only while it is the only value). A different order could end in a different place.
+- **Alternatives:** a worklist that takes contexts as they become due (fewer evaluations, but another order). Evaluating less precisely in large projects. A compiled core.
+
+## 2026-12-15: Names from outside the project are shortened when a project makes too many
+
+- **Decision:** a name such as `lib.a.b.c` is kept in full up to a length, as before. When a project makes more than 1,000 names that nobody wrote, the analysis starts again with short names: where the name starts and its last part (`lib..c`). Names that the code writes out, and names the catalog may know, are never shortened. In such a project the report can show a short name for a call the catalog does not describe.
+- **Why:** a loop that reads one of several attributes of what it read before multiplies names with every step. `rich`, `mypy` and `pydantic` made more than 40,000 each and the analysis did not end in reasonable time. Of the 37 other packages it was tried on, none made more than 300. Skipping evaluations does not help here, because every one of them finds something new.
+- **Alternatives:** a shorter maximum length for everyone (changes the output of small projects, and three attributes are enough to grow fast). Short names for everyone (a name built up over several assignments would be shown short without need). Giving up with a `not_checked` entry (loses the whole project).
+
 ## 2026-12-15: A guard is judged on a path, not stored in the graph
 
 - **Decision:** the graph keeps the shape it had in M2. A scan walks each way from a model to a side effect, one calling context at a time, and judges the checks on that way. The side effect counts as limited only if every way is, for every argument that picks the target.

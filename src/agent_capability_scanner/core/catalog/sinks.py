@@ -137,7 +137,8 @@ def handle_escapes(path: str, ctx: CallCtx) -> None:
     """A file opened for writing, passed to code this catalog does not describe, may be
     written by it (`csv.writer(handle)`, `yaml.dump(data, handle)`)."""
     every = ctx.args.all()
-    handles = frozenset(a for a in every if isinstance(a, Inst) and a.kind == FILE_WRITE)
+    insts = ctx.interp.heap.sorted(every).insts
+    handles = frozenset(atom for atom in insts if atom.kind == FILE_WRITE)
     if handles:
         data = frozenset(a for a in every if a not in handles)
         ctx.effect("file-write", path, {"path": ctx.deep(handles), "data": data})

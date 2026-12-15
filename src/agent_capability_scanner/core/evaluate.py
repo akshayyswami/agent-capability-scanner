@@ -13,7 +13,7 @@ import ast
 from agent_capability_scanner.core import catalog
 from agent_capability_scanner.core.conditions import is_exit
 from agent_capability_scanner.core.expressions import Expressions
-from agent_capability_scanner.core.interpreter import Args
+from agent_capability_scanner.core.interpreter import BASES, KEPT, WRAPPER, Args
 from agent_capability_scanner.core.values import (
     ELEMENTS,
     EMPTY,
@@ -42,22 +42,22 @@ class Walker(Expressions):
         assert info is not None  # noqa: S101 - run_function is only called for functions
         key = self.frame.key
         classes = self.parameter_classes()
-        for name, given in self.interp.params[key].items():
-            values: Values = frozenset(given)
+        for name, values in self.watch.every(self.interp.params[key]).items():
             for cls, place in classes.get(name, ()):
                 values = self.interp.read_as(self.frame, values, cls, place)
             self.store(name, values)
-        for name, default in self.interp.defaults.get(info.qual, {}).items():
-            self.store(name, frozenset(default))
+        for name, default in self.watch.every(self.interp.defaults[info.qual]).items():
+            self.store(name, default)
         self.annotate_parameters()
-        returns = self.interp.returns[key]
         if info.is_generator:
-            site = info.site
-            self.interp.add_to(returns, {ListV(Site(site.file, site.line, site.col, "yield"))})
+            self.returned(frozenset({ListV(info.site._replace(tag="yield"))}))
         if isinstance(info.node, ast.Lambda):
-            self.interp.add_to(returns, self.ev(info.node.body))
+            self.returned(self.ev(info.node.body))
         else:
             self.exec_block(info.node.body)
+
+    def returned(self, values: Values) -> None:
+        self.watch.grow(self.interp.returns, self.frame.key, values)
 
     def parameter_classes(self) -> dict[str, list[tuple[str, Site]]]:
         """Parameters that take an object of a project class: `request: Request | None`."""
@@ -133,7 +133,7 @@ class Walker(Expressions):
             self.aug_assign(stmt)
         elif isinstance(stmt, ast.Return):
             if stmt.value is not None and self.frame.info is not None:
-                self.interp.add_to(self.interp.returns[self.frame.key], self.ev(stmt.value))
+                self.returned(self.ev(stmt.value))
         elif isinstance(stmt, ast.If):
             return self.exec_if(stmt)
         elif isinstance(stmt, ast.For | ast.AsyncFor):
@@ -283,7 +283,7 @@ class Walker(Expressions):
             else:
                 result |= target
         if result:
-            self.interp.unknown_wrappers.discard(place)
+            self.wrapper(place, unknown=False)
         return frozenset(result)
 
     def undecorated(self, place: Site, target: Values) -> Values:
@@ -291,25 +291,36 @@ class Walker(Expressions):
 
         Values only grow, so returning it earlier would keep a way around the wrapper.
         """
+        self.watch.read((KEPT, place))
         if place in self.interp.kept_as_written:
             return target
-        self.interp.unknown_wrappers.add(place)
+        self.wrapper(place, unknown=True)
         return EMPTY
+
+    def wrapper(self, place: Site, *, unknown: bool) -> None:
+        self.watch.replace(self.interp.unknown_wrappers, place, unknown, (WRAPPER, place))
 
     def define_class(self, stmt: ast.ClassDef) -> None:
         qual = self.project.quals[id(stmt)]
         bases: list[str] = []
-        external = self.interp.class_ext_bases.setdefault(qual, set())
+        external: set[str] = set()
         for base in stmt.bases:
             for atom in self.ev(base):
                 if isinstance(atom, Cls) and atom.qual not in bases:
                     bases.append(atom.qual)
                 elif isinstance(atom, Ext):
                     external.add(atom.path)
-        self.project.base_quals[qual] = tuple(bases)
+        if self.project.base_quals.get(qual) != tuple(bases):
+            self.project.base_quals[qual] = tuple(bases)
+            self.interp.new_bases(qual)
+        self.watch.read((BASES, qual))
+        known = self.interp.class_ext_bases.setdefault(qual, set())
+        if not external <= known:
+            known |= external
+            self.interp.new_bases(qual)
         for keyword in stmt.keywords:
             self.ev(keyword.value)
-        env = self.interp.class_env.setdefault(qual, {})
+        env = self.interp.class_env[qual]
         self.frame.class_envs.append(env)
         self.frame.class_quals.append(qual)
         self.exec_block(stmt.body)
@@ -350,9 +361,11 @@ class Walker(Expressions):
             return
         for alias in stmt.names:
             if alias.name == "*":
-                for name, values in self.interp.module_env.get(base, {}).items():
+                held = self.interp.module_env.get(base)
+                names = self.watch.every(held).items() if held is not None else ()
+                for name, values in list(names):
                     if not name.startswith("_"):
-                        self.store(name, frozenset(values))
+                        self.store(name, values)
                 continue
             self.store(alias.asname or alias.name, self.from_module(base, alias.name))
 
@@ -365,7 +378,8 @@ class Walker(Expressions):
         sub = self.project.resolve(f"{module}.{name}" if module else name)
         if sub is not None:
             found.add(Mod(sub))
-        found |= self.interp.module_env.get(module, {}).get(name, set())
+        if module in self.interp.module_env:
+            found |= self.interp.get(self.interp.module_env[module], name)
         return frozenset(found)
 
     def _note_framework(self, dotted: str, stmt: ast.stmt) -> None:

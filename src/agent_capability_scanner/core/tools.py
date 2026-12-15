@@ -138,7 +138,7 @@ def _visit_dict(interp: Interpreter, atom: DictV, found: Resolved, seen: set[Sit
 
 
 def _is_tool_class(interp: Interpreter, qual: str) -> bool:
-    for cls in interp.project.mro(qual):
+    for cls in interp.mro(qual):
         for base in interp.class_ext_bases.get(cls, ()):
             if base.rsplit(".", 1)[-1] in BASE_TOOLS:
                 return True

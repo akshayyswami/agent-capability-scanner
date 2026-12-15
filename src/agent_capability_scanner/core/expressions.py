@@ -37,12 +37,14 @@ from agent_capability_scanner.core.values import (
     leaks,
     model_taints,
     one_row,
+    union,
     without_columns,
     without_leaks,
 )
 
 if TYPE_CHECKING:
     from agent_capability_scanner.core.interpreter import Frame, Interpreter
+    from agent_capability_scanner.core.watch import Cells
 
 BUILTINS = frozenset(dir(builtins))
 MAX_STRING = 2000
@@ -74,6 +76,7 @@ class Expressions:
         self.frame = frame
         self.project = interp.project
         self.heap = interp.heap
+        self.watch = interp.watch
 
     def site(self, node: ast.AST, tag: str = "") -> Site:
         line = getattr(node, "lineno", 0)
@@ -87,33 +90,31 @@ class Expressions:
 
     def lookup(self, name: str) -> Values:
         frame = self.frame
-        if frame.class_envs and name in frame.class_envs[-1]:
-            return frozenset(frame.class_envs[-1][name])
+        interp = self.interp
+        if frame.class_envs:
+            own = self.watch.get(frame.class_envs[-1], name)
+            if own is not None:
+                return own
         info = frame.info
         if info is not None and name not in info.declared_global:
-            written = self.interp.nonlocal_env
             if name in info.locals:
-                found = frame.env.get(name, set()) | written.get(info.qual, {}).get(name, set())
-                return frozenset(found)
+                written = interp.get(interp.nonlocal_env[info.qual], name)
+                return union(interp.get(frame.env, name), written)
             parent = info.parent
-            scopes = self.interp.scopes.get(frame.key, set())
+            scopes = interp.scopes_of(frame.key) if parent is not None else set()
             while parent is not None:
                 outer = self.project.functions[parent]
                 mine = {key for key in scopes if key[0] == parent}
                 if name in outer.locals:
-                    found = set(written.get(parent, {}).get(name, ()))
+                    found = interp.get(interp.nonlocal_env[parent], name)
                     if not mine:
-                        return frozenset(
-                            found | self.interp.union_env.get(parent, {}).get(name, set())
-                        )
-                    for key in mine:
-                        found |= self.interp.envs.get(key, {}).get(name, set())
-                    return frozenset(found)
-                scopes = {up for key in mine for up in self.interp.scopes.get(key, ())}
+                        return union(found, interp.get(interp.union_env[parent], name))
+                    return union(found, *[interp.get(interp.envs[key], name) for key in mine])
+                scopes = {up for key in mine for up in interp.scopes_of(key)}
                 parent = outer.parent
-        held = self.interp.module_env[frame.module.name].get(name)
+        held = self.watch.get(interp.module_env[frame.module.name], name)
         if held is not None:
-            return frozenset(held)
+            return held
         if name in BUILTINS:
             return frozenset({Ext(f"builtins.{name}")})
         return EMPTY
@@ -128,19 +129,17 @@ class Expressions:
         elif name in info.declared_nonlocal:
             target = self._enclosing_env(name)
         else:
-            self.interp.add_to(
-                self.interp.union_env.setdefault(info.qual, {}).setdefault(name, set()), values
-            )
+            self.watch.grow(self.interp.union_env[info.qual], name, values)
             target = frame.env
-        self.interp.add_to(target.setdefault(name, set()), values)
+        self.watch.grow(target, name, values)
 
-    def _enclosing_env(self, name: str) -> dict[str, set[Atom]]:
+    def _enclosing_env(self, name: str) -> Cells[str]:
         info = self.frame.info
         parent = info.parent if info else None
         while parent is not None:
             outer = self.project.functions[parent]
             if name in outer.locals:
-                return self.interp.nonlocal_env.setdefault(parent, {})
+                return self.interp.nonlocal_env[parent]
             parent = outer.parent
         return self.interp.module_env[self.frame.module.name]
 
@@ -156,10 +155,7 @@ class Expressions:
         if isinstance(node, ast.Attribute):
             base = self.ev(node.value)
             site = self.site(node)
-            found: set[Atom] = set()
-            for atom in base:
-                found |= self.interp.attribute(self.frame, atom, node.attr, site)
-            return frozenset(found)
+            return self.interp.attributes(self.frame, base, node.attr, site)
         if isinstance(node, ast.Subscript):
             return self.subscript(self.ev(node.value), node)
         if isinstance(node, ast.Call):
@@ -206,11 +202,7 @@ class Expressions:
         return EMPTY
 
     def _union(self, nodes: object) -> Values:
-        found: set[Atom] = set()
-        for node in nodes:  # type: ignore[attr-defined]
-            if isinstance(node, ast.expr):
-                found |= self.ev(node)
-        return frozenset(found)
+        return union(*[self.ev(n) for n in nodes if isinstance(n, ast.expr)])  # type: ignore[attr-defined]
 
     def constant(self, node: ast.Constant) -> Values:
         text = node.value
@@ -278,9 +270,7 @@ class Expressions:
         for name, default in pairs:
             if default is None:
                 continue
-            values = self.ev(default)
-            store = self.interp.defaults.setdefault(qual, {}).setdefault(name, set())
-            self.interp.add_to(store, values)
+            self.watch.grow(self.interp.defaults[qual], name, self.ev(default))
 
     def yielded(self, values: Values) -> None:
         info = self.frame.info
@@ -384,7 +374,7 @@ class Expressions:
         found = self.heap.iterate(source)
         for atom in source:
             if isinstance(atom, Inst):
-                found |= catalog.waiting(self.frame.env, atom.site)
+                found |= catalog.waiting(self.interp, self.frame.env, atom.site)
         return found
 
     def comprehension(
@@ -402,12 +392,14 @@ class Expressions:
                 pushed += 1
         if isinstance(node, ast.DictComp):
             values = self.ev(node.value)
-            self.put_entry(site, self.ev(node.key), without_columns(values))
-            result = frozenset({DictV(site)}) | (values - without_columns(values))
+            kept = self.heap.without_columns(values)
+            self.put_entry(site, self.ev(node.key), kept)
+            result = frozenset({DictV(site)}) | (values - kept)
         else:
             values = self.ev(node.elt)
-            self.interp.heap_add(site, ELEMENTS, without_columns(values))
-            result = frozenset({ListV(site)}) | (values - without_columns(values))
+            kept = self.heap.without_columns(values)
+            self.interp.heap_add(site, ELEMENTS, kept)
+            result = frozenset({ListV(site)}) | (values - kept)
         del self.frame.control[len(self.frame.control) - pushed :]
         return result
 
@@ -469,18 +461,16 @@ class Expressions:
             handled = catalog.fallback_method(node.func.attr, _dotted(node.func), ctx)
             if handled is not None:
                 return handled | result
-        return result | self.interp.call(self.frame, callee, args, node, site)
+        return union(result, self.interp.call(self.frame, callee, args, node, site))
 
     def callee(self, func: ast.expr) -> tuple[Values, Values]:
         """What is called, and apart from that the untraced data whose method is called."""
         if not isinstance(func, ast.Attribute):
             return self.ev(func), EMPTY
         base = self.ev(func.value)
-        data = frozenset(a for a in base if isinstance(a, Taint))
-        found: set[Atom] = set()
-        for atom in base - data:
-            found |= self.interp.attribute(self.frame, atom, func.attr, self.site(func))
-        return frozenset(found), data
+        data = self.heap.sorted(base).taints
+        rest = base - data if data else base
+        return self.interp.attributes(self.frame, rest, func.attr, self.site(func)), data
 
     def untraced_method(self, node: ast.Call, name: str, data: Values, args: Args) -> Values:
         site = self.site(node)
@@ -532,11 +522,12 @@ class Expressions:
         if not params:
             return EMPTY
         found: set[Atom] = set()
-        for atom in self.frame.env.get(params[0].arg, ()):
+        bases = self.interp.mro(info.cls)[1:]
+        for atom in self.interp.get(self.frame.env, params[0].arg):
             if isinstance(atom, Obj):
-                found |= {Obj(base, atom.site) for base in self.project.mro(info.cls)[1:]}
+                found |= {Obj(base, atom.site) for base in bases}
             elif isinstance(atom, Cls):
-                found |= {Cls(base) for base in self.project.mro(info.cls)[1:]}
+                found |= {Cls(base) for base in bases}
         return frozenset(found)
 
     # Assignment -------------------------------------------------------------------------
@@ -574,29 +565,31 @@ class Expressions:
         elif isinstance(atom, Inst):
             self.interp.heap_add(atom.site, CONTENTS, self.deep(values))
         elif isinstance(atom, Cls):
-            env = self.interp.class_env.setdefault(atom.qual, {})
-            self.interp.add_to(env.setdefault(name, set()), values)
+            self.watch.grow(self.interp.class_env[atom.qual], name, values)
         elif isinstance(atom, Mod) and atom.name in self.interp.module_env:
-            env = self.interp.module_env[atom.name]
-            self.interp.add_to(env.setdefault(name, set()), values)
+            self.watch.grow(self.interp.module_env[atom.name], name, values)
 
     def unpack(self, target: ast.Tuple | ast.List, values: Values) -> None:
         every = self.heap.iterate(values)
+        lists = self.heap.sorted(values).lists
+        loose = values.difference(lists) if lists else values
         for index, elt in enumerate(target.elts):
             if isinstance(elt, ast.Starred):
                 site = self.site(elt)
                 self.interp.heap_add(site, ELEMENTS, every)
                 self.assign(elt.value, frozenset({ListV(site)}))
                 continue
-            part: set[Atom] = set()
-            for atom in values:
-                cell = self.heap.get(atom.site, f"i:{index}") if isinstance(atom, ListV) else EMPTY
-                part |= cell or without_columns(self.heap.iterate(frozenset({atom})))
+            parts = [self.heap.without_columns(self.heap.iterate(loose))]
+            for atom in lists:
+                cell = self.heap.get(atom.site, f"i:{index}")
+                parts.append(
+                    cell or self.heap.without_columns(self.heap.iterate(frozenset({atom})))
+                )
+            part = union(*parts)
             if isinstance(elt, ast.Name):
                 # `for name, email in rows`: columns named by the variables they go to.
-                raw = frozenset(a for a in part if a in values)
-                part |= self.interp.field_leak(self.frame, raw, elt.id, self.site(elt))
-            self.assign(elt, frozenset(part))
+                part |= self.interp.field_leak(self.frame, part & values, elt.id, self.site(elt))
+            self.assign(elt, part)
 
     def named_value(self, target: ast.expr, node: ast.expr, values: Values) -> Values:
         """What an assignment to a plain name adds: `API_KEY = "..."`, `email = row[2]`."""

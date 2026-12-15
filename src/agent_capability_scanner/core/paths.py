@@ -18,7 +18,6 @@ from agent_capability_scanner.core.graph import GraphBuilder, ToolNode
 from agent_capability_scanner.core.guards import APPROVAL, Judge, Scope
 from agent_capability_scanner.core.record import (
     TOOL,
-    CtxKey,
     EffectEvent,
     Occurrence,
     SourceEvent,
@@ -37,6 +36,7 @@ from agent_capability_scanner.core.verdicts import (
     strong,
     unclear,
 )
+from agent_capability_scanner.core.watch import CtxKey
 
 MAX_CHAINS = 200
 MAX_LINKS = 40

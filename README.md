@@ -100,7 +100,7 @@ agent-capability-scanner graph PATH                             # the capability
 - Secrets and personal data are recognized by the name of the variable, setting, field or column in the text of a query, and by the shape of text written in the code. A key in a field called `value` is missed, and so is what `SELECT *` returns. `print` does not count as a log.
 - A request to a fixed address is judged by the named fields the model fills in. When the model picks the address, only the address is judged.
 - The analysis knows common libraries by name. A side effect, a source or a check in a library it does not know is listed in `not_checked` when a tool reaches it, and is missed when the code gives no sign of it.
-- Large projects can be slow: some take many minutes.
+- Most projects take seconds. A large one where the same values flow through most of the code can still take minutes.
 - The sample apps are small and written by one person. Good results on them do not show good results on a large codebase.
 - The stand-in calls one tool per conversation, so the runs do not test what repeated calls could do.
 

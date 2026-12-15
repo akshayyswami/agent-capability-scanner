@@ -2,23 +2,29 @@
 
 Each function is analysed once per call site (one level of context), so a helper called by
 two functions does not mix what they pass it. Values only grow, which is what makes the loop
-end and the result independent of the order the code is visited in.
+end.
+
+The rounds go through every context in a fixed order, because a few results depend on it. They
+leave out the contexts that would find the same values again, because nothing those have read
+was written since. See `watch.py`.
 """
 
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable, Mapping
+from collections import defaultdict
+from collections.abc import Hashable, Mapping
 from dataclasses import dataclass, field, replace
+from functools import cached_property
 from typing import TYPE_CHECKING
 
 from agent_capability_scanner.core import catalog
+from agent_capability_scanner.core.names import Names, TooManyNamesError
 from agent_capability_scanner.core.project import FunctionInfo, Module, Project
 from agent_capability_scanner.core.record import (
     ROOT,
     TOOL,
     CallEvent,
-    CtxKey,
     EffectEvent,
     Heap,
     LeakEvent,
@@ -57,19 +63,29 @@ from agent_capability_scanner.core.values import (
     bind_to,
     constants,
     is_column,
+    union,
     without_columns,
     without_leaks,
 )
+from agent_capability_scanner.core.watch import Cells, CtxKey, Watch
 
 if TYPE_CHECKING:
     from agent_capability_scanner.core.evaluate import Walker
 
 MAX_ROUNDS = 80
-# Longest attribute chains kept apart; longer ones stand for the same object. The
-# catalog's longest is `beta.chat.completions.parse`.
-MAX_MEMBER = 5
-MAX_PATH = 10
 MODULE = "module"
+# Places the analysis reads and writes outside its tables of values. See `watch.py`.
+KEPT = "kept as written"
+WRAPPER = "wrapper"
+SCOPES = "scopes"
+BASES = "bases"
+OUTSIDE = "outside kind"
+CONTEXT = "context"
+HOOK = "hook"
+LAST = "last value"
+# The leak values a call takes out of a text, and those a variable no longer holds after a line.
+TakenOut = Mapping[tuple[CtxKey, Site], frozenset[str]]
+Cleaned = Mapping[tuple[CtxKey, str], list[tuple[int, frozenset[str]]]]
 # Fields that hold the arguments of a tool call, or an answer parsed into a given shape.
 HOLDERS = frozenset({"input", "arguments", "args", "kwargs", "parsed", "output_parsed"})
 # Parameters a framework fills in itself. The model never sees them.
@@ -98,10 +114,11 @@ class Args:
     kwstar: Values = EMPTY
 
     def all(self) -> Values:
-        found: set[Atom] = set(self.star) | set(self.kwstar)
-        for values in [*self.pos, *self.kw.values()]:
-            found |= values
-        return frozenset(found)
+        return self._all
+
+    @cached_property
+    def _all(self) -> Values:
+        return union(*self.pos, *self.kw.values(), self.star, self.kwstar)
 
 
 @dataclass
@@ -111,11 +128,11 @@ class Frame:
     key: CtxKey
     info: FunctionInfo | None
     module: Module
-    env: dict[str, set[Atom]]
+    env: Cells[str]
     entry: Values = EMPTY
     control: list[Values] = field(default_factory=list)
     guards: list[list[tuple[str, str]]] = field(default_factory=list)
-    class_envs: list[dict[str, set[Atom]]] = field(default_factory=list)
+    class_envs: list[Cells[str]] = field(default_factory=list)
     class_quals: list[str] = field(default_factory=list)
 
     @property
@@ -127,10 +144,7 @@ class Frame:
         return self.info.display if self.info else "<module>"
 
     def control_taints(self) -> Values:
-        found: set[Atom] = set(self.entry)
-        for values in self.control:
-            found |= values
-        return frozenset(found)
+        return union(self.entry, *self.control)
 
     def guard_pairs(self) -> set[tuple[str, str]]:
         return {pair for level in self.guards for pair in level}
@@ -147,35 +161,42 @@ class Interpreter:
     def __init__(
         self,
         project: Project,
-        redactions: Mapping[tuple[CtxKey, Site], frozenset[str]] | None = None,
-        cleaned: Mapping[tuple[CtxKey, str], list[tuple[int, frozenset[str]]]] | None = None,
+        redactions: TakenOut | None = None,
+        cleaned: Cleaned | None = None,
+        *,
+        short_names: bool = False,
     ) -> None:
         self.project = project
+        self.names = Names((m.tree for m in project.modules.values()), short=short_names)
         self.redactions = dict(redactions or {})
         self.cleaned = dict(cleaned or {})
-        self.heap = Heap()
+        self.watch = Watch()
+        self.heap = Heap(self.watch)
         self.record = Record()
-        self.module_env: dict[str, dict[str, set[Atom]]] = {n: {} for n in project.modules}
-        self.class_env: dict[str, dict[str, set[Atom]]] = {}
+        self.module_env: dict[str, Cells[str]] = {n: Cells() for n in project.modules}
+        self.class_env: defaultdict[str, Cells[str]] = defaultdict(Cells)
         self.class_ext_bases: dict[str, set[str]] = {}
-        self.envs: dict[CtxKey, dict[str, set[Atom]]] = {}
-        self.params: dict[CtxKey, dict[str, set[Atom]]] = {}
-        self.returns: dict[CtxKey, set[Atom]] = {}
-        self.entry_control: dict[CtxKey, set[Atom]] = {}
-        self.union_env: dict[str, dict[str, set[Atom]]] = {}
+        self.envs: dict[CtxKey, Cells[str]] = {}
+        self.params: dict[CtxKey, Cells[str]] = {}
+        self.returns: Cells[CtxKey] = Cells()
+        self.entry_control: Cells[CtxKey] = Cells()
+        self.union_env: defaultdict[str, Cells[str]] = defaultdict(Cells)
         # Values a nested function writes with `nonlocal`, by enclosing function.
-        self.nonlocal_env: dict[str, dict[str, set[Atom]]] = {}
+        self.nonlocal_env: defaultdict[str, Cells[str]] = defaultdict(Cells)
         # Kinds of objects made by classes of packages the catalog does not describe.
         self.outside_kinds: set[str] = set()
         # The enclosing calls whose closures a context runs.
         self.scopes: dict[CtxKey, set[CtxKey]] = {}
-        self.defaults: dict[str, dict[str, set[Atom]]] = {}
+        self.defaults: defaultdict[str, Cells[str]] = defaultdict(Cells)
         self.called: set[str] = set()
         # Decorators whose result is not known: not yet, or for good once the values settle.
-        self.unknown_wrappers: set[Site] = set()
+        self.unknown_wrappers: dict[Site, bool] = {}
         self.kept_as_written: set[Site] = set()
-        self.changed = False
         self.settled = True
+        # What was already worked out about a set of values, or about a class.
+        self._calls: dict[Values, list[tuple[Atom, Values]]] = {}
+        self._mro: dict[str, list[str]] = {}
+        self._bound: dict[tuple[Values, str, frozenset[Func]], Values] = {}
 
     # The loop ---------------------------------------------------------------------------
 
@@ -185,24 +206,30 @@ class Interpreter:
         for qual in sorted(self.project.functions):
             self.ensure((qual, None, ROOT))
         for _ in range(MAX_ROUNDS):
-            self.changed = False
+            self.watch.changed = False
             for key in sorted(self.envs, key=_order):
                 if key[2] == ROOT and key[0] in self.called:
                     continue
-                self.evaluate(key)
-            if not self.changed:
-                waiting = self.unknown_wrappers - self.kept_as_written
+                if key in self.watch.stale:
+                    self.evaluate(key)
+            if not self.watch.changed:
+                waiting = {place for place, unknown in self.unknown_wrappers.items() if unknown}
+                waiting -= self.kept_as_written
                 if not waiting:
                     return
                 self.kept_as_written |= waiting
+                for place in waiting:
+                    self.watch.wrote((KEPT, place))
         self.settled = False
 
     def evaluate(self, key: CtxKey) -> None:
+        self.watch.start()
         walker = self.walker(key)
         if key[2] == MODULE:
             walker.run_module()
         else:
             walker.run_function()
+        self.watch.stop(key)
 
     def walker(self, key: CtxKey) -> Walker:
         """The evaluator of one context. After the run it can read any expression again."""
@@ -214,33 +241,47 @@ class Interpreter:
             return Walker(self, Frame(key, None, module, self.module_env[module.name]))
         info = self.project.functions[qual]
         module = self.project.modules[info.module]
-        entry = frozenset(self.entry_control.get(key, ()))
+        entry = self.watch.get(self.entry_control, key) or EMPTY
         return Walker(self, Frame(key, info, module, self.envs[key], entry=entry))
 
     def add_scope(self, key: CtxKey, func: Func) -> None:
         if func.scope is not None and func.scope not in self.scopes.setdefault(key, set()):
             self.scopes[key].add(func.scope)
-            self.changed = True
+            self.watch.changed = True
+            self.watch.wrote((SCOPES, key))
+
+    def scopes_of(self, key: CtxKey) -> set[CtxKey]:
+        self.watch.read((SCOPES, key))
+        return self.scopes.get(key, set())
 
     def ensure(self, key: CtxKey) -> None:
         if key not in self.envs:
-            self.envs[key] = {}
-            self.params[key] = {}
-            self.returns[key] = set()
-            self.entry_control[key] = set()
-            self.changed = True
+            self.envs[key] = Cells()
+            self.params[key] = Cells()
+            self.returns[key] = EMPTY
+            self.entry_control[key] = EMPTY
+            self.watch.changed = True
+            self.watch.stale.add(key)
 
-    # Monotone updates -------------------------------------------------------------------
+    # Tables -----------------------------------------------------------------------------
 
-    def add_to(self, target: set[Atom], values: Iterable[Atom]) -> None:
-        before = len(target)
-        target.update(values)
-        if len(target) != before:
-            self.changed = True
+    def get(self, table: Cells[str], name: str) -> Values:
+        return self.watch.get(table, name) or EMPTY
 
     def heap_add(self, site: Site, key: str, values: Values) -> None:
-        if self.heap.add(site, key, values):
-            self.changed = True
+        self.heap.add(site, key, values)
+
+    def mro(self, qual: str) -> list[str]:
+        """The project classes `qual` is made of. Their bases are known once the class has run."""
+        order = self._mro.get(qual)
+        if order is None:
+            order = self._mro[qual] = self.project.mro(qual)
+        self.watch.read_all([(BASES, cls) for cls in order])
+        return order
+
+    def new_bases(self, qual: str) -> None:
+        self._mro.clear()
+        self.watch.wrote((BASES, qual))
 
     def deep(self, values: Values) -> frozenset[Taint]:
         return self.heap.deep(values)
@@ -257,10 +298,34 @@ class Interpreter:
     def call(
         self, frame: Frame, callee: Values, args: Args, node: ast.Call | None, site: Site
     ) -> Values:
-        result: set[Atom] = set()
-        for atom in sorted(callee, key=repr):
-            result |= self.call_atom(frame, atom, args, node, site)
-        return frozenset(result)
+        parts = []
+        for atom, selves in self.grouped(callee):
+            if isinstance(atom, Func):
+                parts.append(self.call_function(frame, atom, args, site, selves=selves))
+            else:
+                parts.append(self.call_atom(frame, atom, args, node, site))
+        return union(*parts)
+
+    def grouped(self, callee: Values) -> list[tuple[Atom, Values]]:
+        """What is called, in a fixed order, with the objects a method is called on.
+
+        A method called on many objects is one call: the analysis does not tell them apart.
+        """
+        found = self._calls.get(callee)
+        if found is None:
+            found = self._calls[callee] = []
+            selves: dict[Hashable, set[Atom]] = {}
+            first: dict[Hashable, Atom] = {}
+            for atom in sorted(callee, key=repr):
+                group: Hashable = atom
+                if isinstance(atom, Func) and atom.self_atom is not None:
+                    group = (atom.qual, atom.scope)
+                    selves.setdefault(group, set()).add(atom.self_atom)
+                elif isinstance(atom, Meth) and isinstance(atom.receiver, Str):
+                    group = Meth
+                first.setdefault(group, atom)
+            found += [(atom, frozenset(selves.get(group, ()))) for group, atom in first.items()]
+        return found
 
     def call_atom(
         self, frame: Frame, atom: Atom, args: Args, node: ast.Call | None, site: Site
@@ -294,7 +359,7 @@ class Interpreter:
         found: set[Atom] = set(passed if catalog.keeps_text(path) else without_leaks(passed))
         catalog.sinks.handle_escapes(path, ctx)
         # An object made by an outside class keeps its package: its methods are outside too.
-        outside = receiver is None or path in self.outside_kinds
+        outside = receiver is None or self.is_outside_kind(path)
         if outside and not catalog.is_described(package):
             event = self.record.unknown_calls.setdefault(
                 (ctx.frame.qual, ctx.site), (package, set())
@@ -306,61 +371,95 @@ class Interpreter:
             return frozenset(found | self.deep(frozenset({receiver})))
         if path.rsplit(".", 1)[-1][:1].isupper():
             made = Inst(path, ctx.site)
-            self.outside_kinds.add(path)
+            if path not in self.outside_kinds:
+                self.outside_kinds.add(path)
+                self.watch.wrote((OUTSIDE, path))
             self.heap_add(ctx.site, CONTENTS, frozenset(found))
             found.add(made)
         return frozenset(found)
 
-    def attribute(self, frame: Frame, atom: Atom, name: str, site: Site) -> Values:
-        # A loop like `x = x.next` would otherwise make a longer name every round.
-        if isinstance(atom, Ext) and atom.path.count(".") >= MAX_PATH:
-            return frozenset({atom})
-        if isinstance(atom, Inst) and atom.member.count(".") >= MAX_MEMBER:
-            return frozenset({atom})
-        if isinstance(atom, Ext):
-            handled = catalog.ext_attribute(
-                atom.path, name, catalog.CallCtx(self, frame, None, site, Args())
+    def is_outside_kind(self, path: str) -> bool:
+        self.watch.read((OUTSIDE, path))
+        return path in self.outside_kinds
+
+    # Attributes -------------------------------------------------------------------------
+
+    def attributes(self, frame: Frame, values: Values, name: str, site: Site) -> Values:
+        """`name` of every value."""
+        kinds = self.heap.sorted(values)
+        parts = [self.heap.methods(values, name)]
+        parts += [self.member(frame, atom, name, site) for atom in kinds.taints]
+        parts += [self.outside_attribute(atom, name) for atom in kinds.insts]
+        parts += [self.named_attribute(frame, atom, name, site) for atom in kinds.named]
+        for cls, objects in kinds.objects.items():
+            parts += self.object_attribute(frame, values, cls, objects, name, site)
+        return union(*parts)
+
+    def object_attribute(
+        self, frame: Frame, values: Values, cls: str, objects: list[Obj], name: str, site: Site
+    ) -> list[Values]:
+        """`name` of the objects among `values` that belong to one class."""
+        parts = [self.heap.get(atom.site, f"a:{name}") for atom in objects]
+        if not all(parts):
+            parts.append(catalog.settings_field(self, frame, cls, name, site))
+        others: set[Atom] = set()
+        methods: set[Func] = set()
+        for value in self.class_attribute(cls, name, None):
+            if not isinstance(value, Func) or not self.binds_self(value.qual):
+                others.add(value)
+            elif self.is_property(value.qual):
+                selves: Values = frozenset(objects)
+                parts.append(self.call_function(frame, value, Args(), site, selves=selves))
+            else:
+                methods.add(value)
+        if methods:
+            parts.append(self.bound(values, cls, objects, frozenset(methods)))
+        if others:
+            parts.append(frozenset(others))
+        # A method the project wrote itself stands before the one it inherits.
+        if catalog.is_model_method(name) and not others and not methods:
+            parts.append(frozenset(Meth(atom, name) for atom in objects))
+        return parts
+
+    def bound(
+        self, values: Values, cls: str, objects: list[Obj], methods: frozenset[Func]
+    ) -> Values:
+        """The methods, each bound to every one of the objects."""
+        found = self._bound.get((values, cls, methods))
+        if found is None:
+            found = self._bound[values, cls, methods] = frozenset(
+                replace(method, self_atom=atom) for method in methods for atom in objects
             )
-            return handled if handled is not None else frozenset({Ext(f"{atom.path}.{name}")})
-        if isinstance(atom, Inst) and atom.kind == catalog.PATH and name in ("name", "stem"):
+        return found
+
+    def outside_attribute(self, atom: Inst, name: str) -> Values:
+        if atom.kind == catalog.PATH and name in ("name", "stem"):
             # The last part of a path cannot lead out of the folder it is joined to.
             return bind_to(self.deep(frozenset({atom})), "folder")
-        if isinstance(atom, Inst):
-            handled = catalog.inst_attribute(atom, name)
+        handled = catalog.inst_attribute(atom, name)
+        if handled is not None:
+            return handled
+        return frozenset({Inst(atom.kind, atom.site, self.names.member(atom, name))})
+
+    def named_attribute(self, frame: Frame, atom: Ext | Cls | Mod, name: str, site: Site) -> Values:
+        if isinstance(atom, Ext):
+            ctx = catalog.CallCtx(self, frame, None, site, Args())
+            handled = catalog.ext_attribute(atom.path, name, ctx)
             if handled is not None:
                 return handled
-            member = f"{atom.member}.{name}" if atom.member else name
-            return frozenset({Inst(atom.kind, atom.site, member)})
-        if isinstance(atom, Mod):
-            found: set[Atom] = set()
-            sub = self.project.resolve(f"{atom.name}.{name}" if atom.name else name)
-            if sub is not None:
-                found.add(Mod(sub))
-            found |= self.module_env.get(atom.name, {}).get(name, set())
-            return frozenset(found)
+            return frozenset({Ext(self.names.attribute(atom.path, name))})
         if isinstance(atom, Cls):
             own = self.class_attribute(atom.qual, name, None)
             if not own and catalog.is_class_method(name) and self.fields_of(atom.qual):
                 return frozenset({Meth(atom, name)})
             return own
-        if isinstance(atom, Obj):
-            found = set(self.heap.get(atom.site, f"a:{name}"))
-            found |= catalog.settings_field(self, frame, atom, name, site)
-            if catalog.is_model_method(name):
-                found.add(Meth(atom, name))
-            for value in self.class_attribute(atom.cls, name, atom):
-                if isinstance(value, Func) and value.self_atom and self.is_property(value.qual):
-                    found |= self.call_function(frame, value, Args(), site)
-                else:
-                    found.add(value)
-                    # A method the project wrote itself stands before the one it inherits.
-                    found.discard(Meth(atom, name))
-            return frozenset(found)
-        if isinstance(atom, DictV | ListV | Str):
-            return frozenset({Meth(atom, name)})
-        if isinstance(atom, Taint):
-            return self.member(frame, atom, name, site)
-        return EMPTY
+        found: set[Atom] = set()
+        sub = self.project.resolve(f"{atom.name}.{name}" if atom.name else name)
+        if sub is not None:
+            found.add(Mod(sub))
+        if atom.name in self.module_env:
+            found |= self.get(self.module_env[atom.name], name)
+        return frozenset(found)
 
     def member(self, frame: Frame, atom: Taint, name: str, site: Site) -> Values:
         """An attribute of untraced data. `.text` of an argument is still that argument."""
@@ -401,7 +500,13 @@ class Interpreter:
         return frozenset({self.leak(frame, kind, site, name, "field")})
 
     def call_function(
-        self, frame: Frame | None, func: Func, args: Args, site: Site, tag: str = ""
+        self,
+        frame: Frame | None,
+        func: Func,
+        args: Args,
+        site: Site,
+        tag: str = "",
+        selves: Values = EMPTY,
     ) -> Values:
         info = self.project.functions.get(func.qual)
         if info is None:
@@ -410,10 +515,12 @@ class Interpreter:
         self.ensure(key)
         self.called.add(func.qual)
         self.add_scope(key, func)
-        self.bind(info, key, func.self_atom, args)
+        if not selves and func.self_atom is not None:
+            selves = frozenset({func.self_atom})
+        self.bind(info, key, selves, args)
         if frame is not None:
             control = frame.control_taints()
-            self.add_to(self.entry_control[key], control)
+            self.watch.grow(self.entry_control, key, control)
             event = self.record.calls.setdefault(
                 (frame.qual, func.qual, site), CallEvent(frame.qual, func.qual, site)
             )
@@ -424,9 +531,9 @@ class Interpreter:
             step = self.record.steps.setdefault((frame.key, key, site), Step(frame.key, key, site))
             step.args.update(every)
             step.control.update(control)
-        return frozenset(self.returns[key])
+        return self.watch.get(self.returns, key) or EMPTY
 
-    def bind(self, info: FunctionInfo, key: CtxKey, self_atom: Atom | None, args: Args) -> None:
+    def bind(self, info: FunctionInfo, key: CtxKey, selves: Values, args: Args) -> None:
         params = self.params[key]
         spec = info.node.args
         names = [a.arg for a in info.params()]
@@ -435,15 +542,15 @@ class Interpreter:
         kwarg = spec.kwarg.arg if spec.kwarg else None
 
         def put(name: str, values: Values) -> None:
-            self.add_to(params.setdefault(name, set()), values)
+            self.watch.grow(params, name, values)
 
         def spread(name: str, values: Values) -> Values:
             """Untraced data unpacked over parameters: each one gets its own argument."""
             return self.unpacked(info, values, name)
 
         positional = list(args.pos)
-        if self_atom is not None:
-            positional.insert(0, frozenset({self_atom}))
+        if selves:
+            positional.insert(0, selves)
         varsite = Site(info.file, info.node.lineno, info.node.col_offset, "*args")
         kwsite = Site(info.file, info.node.lineno, info.node.col_offset, "**kwargs")
         for index, values in enumerate(positional):
@@ -542,7 +649,7 @@ class Interpreter:
 
     def fields_of(self, qual: str) -> list[str]:
         fields: list[str] = []
-        for part in reversed(self.project.mro(qual)):
+        for part in reversed(self.mro(qual)):
             info = self.project.classes.get(part)
             fields += [name for name in (info.fields if info else []) if name not in fields]
         return fields
@@ -565,8 +672,8 @@ class Interpreter:
 
     def class_attribute(self, qual: str, name: str, bound: Atom | None) -> Values:
         found: set[Atom] = set()
-        for cls in self.project.mro(qual):
-            values = self.class_env.get(cls, {}).get(name)
+        for cls in self.mro(qual):
+            values = self.get(self.class_env[cls], name)
             if not values:
                 continue
             for atom in values:
@@ -596,6 +703,26 @@ class Interpreter:
         return "staticmethod" not in names
 
     # Services for the catalog -----------------------------------------------------------
+
+    def keep_last[K: Hashable, V](self, table: dict[K, V], name: K, value: V) -> None:
+        """Set an entry of the record that does not grow: the last context to run decides."""
+        self.watch.replace(table, name, value, (LAST, id(table), name))
+
+    def hook(self, node_id: str, site: Site) -> None:
+        self.watch.replace(self.record.hooks, node_id, site, (HOOK, node_id))
+
+    def hooked(self, node_id: str) -> bool:
+        self.watch.read((HOOK, node_id))
+        return node_id in self.record.hooks
+
+    def reads_for(self, source: Taint, function: str) -> None:
+        """The function a source belongs to, when that is not the one that names it."""
+        event = self.record.sources[source.node]
+        place = (LAST, source.node)
+        if event.function != function:
+            event.function = function
+            self.watch.wrote(place)
+        self.watch.read(place)
 
     def source(self, frame: Frame, site: Site, kind: str, api: str) -> Taint:
         node_id = site.node_id("source")
@@ -665,8 +792,8 @@ class Interpreter:
         event.control.update(control)
         seen.control.update(control)
         event.guards.update(frame.guard_pairs())
-        if detail:
-            event.detail.update(detail)
+        for name, value in (detail or {}).items():
+            self.keep_last(event.detail, name, value)
 
     def context(self, frame: Frame, site: Site, api: str, provider: str) -> ModelCall:
         node_id = site.node_id("context")
@@ -674,8 +801,14 @@ class Interpreter:
         if found is None:
             found = ModelCall(node_id, site, api, provider, frame.display)
             self.record.contexts[node_id] = found
+            self.watch.wrote((CONTEXT, node_id))
         found.functions.add(frame.qual)
         return found
+
+    def known_context(self, node_id: str) -> ModelCall | None:
+        """The model call with this id, if the analysis has come to it yet."""
+        self.watch.read((CONTEXT, node_id))
+        return self.record.contexts.get(node_id)
 
     def model_call(
         self, frame: Frame, site: Site, api: str, provider: str, inputs: Values, tools: Values
@@ -711,14 +844,14 @@ class Interpreter:
         every = [*info.params(), *spec.kwonlyargs, spec.vararg, spec.kwarg]
         names = [a.arg for a in every if a is not None and not _injected(a)]
         if impl.self_atom is not None and names:
-            self.add_to(self.params[key].setdefault(names[0], set()), {impl.self_atom})
+            self.watch.grow(self.params[key], names[0], {impl.self_atom})
             names = names[1:]
         fixed = {a.arg: _choices(a) for a in every if a is not None} if tag == TOOL else {}
         for name in names:
             # The framework rejects anything but the listed values of a `Literal`.
             values = fixed.get(name) or self.unpacked(info, taint, name)
-            self.add_to(self.params[key].setdefault(name, set()), values)
-        self.add_to(self.entry_control[key], taint)
+            self.watch.grow(self.params[key], name, values)
+        self.watch.grow(self.entry_control, key, taint)
 
     def register(self, site: Site, name: str, framework: str, impl: Func, ctx_id: str) -> None:
         tool = self.record.registered.setdefault(
@@ -729,6 +862,27 @@ class Interpreter:
 
     def not_checked(self, frame: Frame, site: Site, reason: str) -> None:
         self.record.not_checked.setdefault((site, reason), set()).add(frame.key)
+
+
+def run_analysis(
+    project: Project,
+    redactions: TakenOut | None = None,
+    cleaned: Cleaned | None = None,
+    *,
+    short_names: bool = False,
+) -> Interpreter:
+    """Run the analysis, and start again with short names if the code makes too many."""
+    interp = Interpreter(project, redactions, cleaned, short_names=short_names)
+    try:
+        interp.run()
+    except TooManyNamesError:
+        # What the first try found out about the classes is not complete.
+        project.base_quals.clear()
+        interp = Interpreter(project, redactions, cleaned, short_names=True)
+        interp.run()
+    # What is read from here on cannot start a loop.
+    interp.names.limited = False
+    return interp
 
 
 def field_of(part: str, name: str, written: str) -> str:

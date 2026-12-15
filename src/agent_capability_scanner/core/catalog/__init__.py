@@ -7,6 +7,7 @@ A call no handler claims is still followed as data in, data out.
 from __future__ import annotations
 
 import sys
+from collections.abc import Iterable
 
 from agent_capability_scanner.core.catalog import builtins as _builtins
 from agent_capability_scanner.core.catalog import people, private, providers, runners, sinks, tables
@@ -16,6 +17,7 @@ from agent_capability_scanner.core.catalog.base import (
     merge_dicts,
     method,
     put_entry,
+    starts,
 )
 from agent_capability_scanner.core.catalog.private import (
     ext_item,
@@ -155,6 +157,41 @@ BASE_CHAT = {
     "langchain_core.language_models.chat_models.BaseChatModel",
     "langchain.chat_models.base.BaseChatModel",
 }
+# Classes outside the project that a parameter annotation can name.
+ANNOTATED = {
+    "sqlite3.Connection": sinks.DB,
+    "sqlite3.Cursor": sinks.DB,
+    "httpx.Client": sinks.HTTP,
+    "httpx.AsyncClient": sinks.HTTP,
+    "requests.Session": sinks.HTTP,
+    "smtplib.SMTP": "smtp",
+    "mcp.ClientSession": "mcp.client",
+    "logging.Logger": private.LOGGER,
+}
+
+
+def _all_starts(names: Iterable[str]) -> frozenset[str]:
+    return frozenset(start for name in names for start in starts(name))
+
+
+# Every name that `core` compares with a name in the code, and the steps on the way there.
+STARTS = _all_starts(
+    [
+        *EXT,
+        *BASE_CHAT,
+        *ANNOTATED,
+        *providers.CHAT_FACTORIES,
+        *providers.TOOLS_CONDITIONS,
+        "os.environ",
+        "streamlit.secrets",
+        "flask.globals.request",
+    ]
+)
+# The calls on a client that are told apart by all their names.
+CHAINS = {
+    providers.OPENAI: _all_starts(providers.OPENAI_METHODS),
+    providers.ANTHROPIC: _all_starts(providers.ANTHROPIC_METHODS),
+}
 
 
 def is_described(package: str) -> bool:
@@ -207,6 +244,23 @@ def ext_attribute(path: str, name: str, ctx: CallCtx) -> Values | None:
     if path in ("flask.request", "flask.globals.request"):
         return frozenset({ctx.source("http-request", f"flask.request.{name}")})
     return None
+
+
+def may_know(path: str) -> bool:
+    """Whether a name of the catalog can start with `path`."""
+    return path in STARTS or path.endswith(".document_loaders")
+
+
+def short_member(inst: Inst, member: str) -> str:
+    """A member of this object without the names that no handler asks for.
+
+    Most ask for the last name only, or whether there is more than one.
+    """
+    if "." not in member or inst.kind == "twilio" or inst.kind.startswith(sinks.RESOURCE):
+        return member
+    if member in CHAINS.get(inst.kind, ()):
+        return member
+    return f".{member.rsplit('.', 1)[-1]}"
 
 
 def inst_attribute(inst: Inst, name: str) -> Values | None:
@@ -266,17 +320,7 @@ def annotation_instance(path: str, site: Site) -> Atom | None:
         return Inst(providers.CHAT, site)
     if path.endswith("BedrockRuntimeClient"):
         return Inst(providers.BEDROCK, site)
-    known = {
-        "sqlite3.Connection": sinks.DB,
-        "sqlite3.Cursor": sinks.DB,
-        "httpx.Client": sinks.HTTP,
-        "httpx.AsyncClient": sinks.HTTP,
-        "requests.Session": sinks.HTTP,
-        "smtplib.SMTP": "smtp",
-        "mcp.ClientSession": "mcp.client",
-        "logging.Logger": private.LOGGER,
-    }
     if path.split(".")[0] in ("mcp", "fastmcp") and path.endswith(".Context"):
         return Inst(people.MCP_CONTEXT, site)
-    kind = known.get(path)
+    kind = ANNOTATED.get(path)
     return Inst(kind, site) if kind else None

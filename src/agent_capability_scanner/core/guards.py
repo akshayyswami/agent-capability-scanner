@@ -33,7 +33,7 @@ from agent_capability_scanner.core.evaluate import Walker
 from agent_capability_scanner.core.expressions import url_host
 from agent_capability_scanner.core.interpreter import Interpreter
 from agent_capability_scanner.core.patterns import Shape, shape
-from agent_capability_scanner.core.record import CtxKey, PersonAsked
+from agent_capability_scanner.core.record import PersonAsked
 from agent_capability_scanner.core.sensitive import names_secret, without_secrets
 from agent_capability_scanner.core.values import (
     ELEMENTS,
@@ -66,6 +66,7 @@ from agent_capability_scanner.core.verdicts import (
     unclear,
     weak,
 )
+from agent_capability_scanner.core.watch import CtxKey
 
 MAX_DEPTH = 5
 MAX_TEXT = 90
@@ -823,7 +824,7 @@ class Judge:
         parts = self.parts(self.arguments(scope, call), q)
         bases = {
             base.rsplit(".", 1)[-1]
-            for cls in self.interp.project.mro(atom.qual)
+            for cls in self.interp.mro(atom.qual)
             for base in self.interp.class_ext_bases.get(cls, ())
         }
         if not parts:

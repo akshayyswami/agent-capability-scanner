@@ -149,9 +149,8 @@ def _getattr(ctx: CallCtx) -> Values:
     if not names:
         ctx.not_checked("an attribute chosen at run time is not followed")
         return frozenset(found | ctx.deep(ctx.arg(0, "")))
-    for atom in ctx.arg(0, ""):
-        for name in names:
-            found |= ctx.interp.attribute(ctx.frame, atom, name, ctx.site)
+    for name in names:
+        found |= ctx.interp.attributes(ctx.frame, ctx.arg(0, ""), name, ctx.site)
     return frozenset(found)
 
 

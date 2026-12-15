@@ -419,6 +419,10 @@ def flow_of(ctx: CallCtx, inst: Inst) -> GraphFlow:
 
 
 ENDS = {"START": "__start__", "END": "__end__"}
+TOOLS_CONDITIONS = (
+    "langgraph.prebuilt.tools_condition",
+    "langgraph.prebuilt.tool_node.tools_condition",
+)
 
 
 def node_label(atom: Atom) -> str | None:
@@ -470,21 +474,16 @@ def _add_branch(ctx: CallCtx, inst: Inst, starts: list[str], path: Values, at: i
                 for entry, values in ctx.interp.heap.entries(atom.site).items():
                     targets = node_names(ctx, flow, frozenset(values)) if entry != KEYS else []
                     for target in targets:
-                        branch.mapping[entry.removeprefix("k:")] = target
+                        ctx.interp.keep_last(branch.mapping, entry.removeprefix("k:"), target)
             else:
                 for name in node_names(ctx, flow, frozenset({atom})):
-                    branch.mapping[name] = name
+                    ctx.interp.keep_last(branch.mapping, name, name)
     run_node(ctx, inst, path)
 
 
-def _pauses(ctx: CallCtx, flow: GraphFlow) -> None:
-    for name, held in (
-        ("interrupt_before", flow.paused_before),
-        ("interrupt_after", flow.paused_after),
-    ):
-        if name in ctx.args.kw:
-            for node in node_names(ctx, flow, ctx.args.kw[name]):
-                held[node] = ctx.site
+def _paused(ctx: CallCtx, flow: GraphFlow, name: str) -> list[str]:
+    """The nodes named in `interrupt_before` or `interrupt_after`."""
+    return node_names(ctx, flow, ctx.args.kw[name]) if name in ctx.args.kw else []
 
 
 def _graph_method(inst: Inst, ctx: CallCtx) -> Values | None:
@@ -507,7 +506,10 @@ def _graph_method(inst: Inst, ctx: CallCtx) -> Values | None:
     elif name == "set_entry_point":
         flow.edges |= {("__start__", n) for n in node_names(ctx, flow, ctx.arg(0, "key"))}
     elif name == "compile":
-        _pauses(ctx, flow)
+        for node in _paused(ctx, flow, "interrupt_before"):
+            ctx.interp.keep_last(flow.paused_before, node, ctx.site)
+        for node in _paused(ctx, flow, "interrupt_after"):
+            ctx.interp.keep_last(flow.paused_after, node, ctx.site)
         return frozenset({Inst(COMPILED, inst.site)})
     return frozenset({Inst(GRAPH, inst.site)})
 
@@ -540,7 +542,7 @@ def _tool_node(ctx: CallCtx) -> Values:
     made = ctx.new(TOOL_NODE)
     ctx.interp.heap_add(made.site, "tools", ctx.interp.heap.iterate(ctx.arg(0, "tools")))
     if {"wrap_tool_call", "awrap_tool_call"} & set(ctx.args.kw):
-        ctx.interp.record.hooks[made.site.node_id("context")] = ctx.site
+        ctx.interp.hook(made.site.node_id("context"), ctx.site)
     return frozenset({made})
 
 
@@ -587,20 +589,23 @@ def _agent_checks(ctx: CallCtx, agent: str) -> None:
     """What the agent is told to do between a model's answer and its tools."""
     record = ctx.interp.record
     flow = GraphFlow()
-    _pauses(ctx, flow)
-    if {"tools", "*"} & set(flow.paused_before) or {"agent", "*"} & set(flow.paused_after):
-        record.paused_agents[agent] = ctx.site
+    before = _paused(ctx, flow, "interrupt_before")
+    after = _paused(ctx, flow, "interrupt_after")
+    if {"tools", "*"} & set(before) or {"agent", "*"} & set(after):
+        ctx.interp.keep_last(record.paused_agents, agent, ctx.site)
     if flow.unread or "post_model_hook" in ctx.args.kw:
-        record.hooks[agent] = ctx.site
+        ctx.interp.hook(agent, ctx.site)
     for atom in ctx.arg(1, "tools"):
         # `create_react_agent(model, ToolNode(tools, wrap_tool_call=...))`
-        if isinstance(atom, Inst) and atom.site.node_id("context") in record.hooks:
-            record.hooks[agent] = atom.site
+        if isinstance(atom, Inst) and ctx.interp.hooked(atom.site.node_id("context")):
+            ctx.interp.hook(agent, atom.site)
     for atom in ctx.interp.heap.iterate(ctx.args.kw.get("middleware", EMPTY)):
         if isinstance(atom, Inst) and atom.kind == APPROVALS:
-            record.approved_tools.setdefault(agent, {}).update(_approvals(ctx, atom))
+            approved = record.approved_tools.setdefault(agent, {})
+            for name, site in _approvals(ctx, atom).items():
+                ctx.interp.keep_last(approved, name, site)
         elif not isinstance(atom, Inst) or not atom.kind.startswith("langchain.agents.middleware"):
-            record.hooks[agent] = ctx.site
+            ctx.interp.hook(agent, ctx.site)
 
 
 def _approvals(ctx: CallCtx, atom: Inst) -> dict[str, Site]:
@@ -647,7 +652,7 @@ def _agent_method(inst: Inst, ctx: CallCtx) -> Values | None:
     if name not in INVOKE:
         return None
     node_id = inst.site.node_id("context")
-    context = ctx.interp.record.contexts.get(node_id)
+    context = ctx.interp.known_context(node_id)
     if context is not None:
         context.inputs.update(ctx.args.all())
     return frozenset({Taint("model", node_id)})
@@ -719,7 +724,7 @@ INST[SERVER] = _server_method
 
 def register_mcp(ctx: CallCtx, server: Site, kind: str, names: list[str], target: Values) -> Values:
     ctx_id = server.node_id("context")
-    context = ctx.interp.record.contexts.get(ctx_id)
+    context = ctx.interp.known_context(ctx_id)
     for atom in target:
         if not isinstance(atom, Func):
             continue
@@ -759,6 +764,6 @@ def route(ctx: CallCtx, target: Values) -> Values:
         info = ctx.interp.project.functions.get(atom.qual) if isinstance(atom, Func) else None
         if isinstance(atom, Func) and info is not None and info.params():
             taint = ctx.interp.source(ctx.frame, ctx.site, "http-request", "route parameters")
-            ctx.interp.record.sources[taint.node].function = info.display
+            ctx.interp.reads_for(taint, info.display)
             ctx.interp.seed_with(atom, taint, "route")
     return target

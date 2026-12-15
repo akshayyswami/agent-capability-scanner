@@ -12,10 +12,16 @@ import ast
 from collections import deque
 from dataclasses import dataclass, field
 
-from agent_capability_scanner.core.catalog.providers import COMMAND, SEND, TOOL_NODE, node_label
+from agent_capability_scanner.core.catalog.providers import (
+    COMMAND,
+    SEND,
+    TOOL_NODE,
+    TOOLS_CONDITIONS,
+    node_label,
+)
 from agent_capability_scanner.core.conditions import Conds, Test
 from agent_capability_scanner.core.guards import MAX_DEPTH, Judge, Scope
-from agent_capability_scanner.core.record import CtxKey, GraphFlow
+from agent_capability_scanner.core.record import GraphFlow
 from agent_capability_scanner.core.values import (
     ELEMENTS,
     Atom,
@@ -38,11 +44,8 @@ from agent_capability_scanner.core.verdicts import (
     strong,
     unclear,
 )
+from agent_capability_scanner.core.watch import CtxKey
 
-TOOLS_CONDITIONS = (
-    "langgraph.prebuilt.tools_condition",
-    "langgraph.prebuilt.tool_node.tools_condition",
-)
 EVERY_NODE = "*"
 Arm = tuple[ast.expr, Conds]
 START = "__start__"

@@ -17,8 +17,8 @@ from dataclasses import dataclass, field
 
 from agent_capability_scanner.core.evaluate import Walker
 from agent_capability_scanner.core.interpreter import Interpreter
-from agent_capability_scanner.core.record import CtxKey
 from agent_capability_scanner.core.values import Site, Taint, Values, leaks
+from agent_capability_scanner.core.watch import CtxKey
 
 Enclosing = list[ast.For | ast.AsyncFor | ast.If]
 
@@ -67,7 +67,7 @@ def _replaced(walker: Walker, held: dict[str, Values], found: Redactions) -> Non
         if not around and isinstance(target, ast.Name) and held.get(target.id):
             given.setdefault(target.id, []).append(stmt)
     stores = _stores(body)
-    written = walker.interp.nonlocal_env.get(walker.frame.qual, {})
+    written = walker.interp.nonlocal_env[walker.frame.qual]
     for name, stmts in sorted(given.items()):
         kept: set[str] = set()
         for stmt in reversed(stmts):

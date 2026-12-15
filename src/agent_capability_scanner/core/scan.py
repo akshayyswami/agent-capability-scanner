@@ -8,7 +8,7 @@ from typing import Any
 from agent_capability_scanner.core.findings import Report
 from agent_capability_scanner.core.graph import GraphBuilder
 from agent_capability_scanner.core.guards import Judge
-from agent_capability_scanner.core.interpreter import Interpreter
+from agent_capability_scanner.core.interpreter import Interpreter, run_analysis
 from agent_capability_scanner.core.leaks import leaks
 from agent_capability_scanner.core.paths import Paths
 from agent_capability_scanner.core.project import Project, Skipped
@@ -17,12 +17,10 @@ from agent_capability_scanner.core.redact import redactions
 
 def settle(project: Project) -> Interpreter:
     """Run the analysis, and once more if the code takes keys or personal data out of a text."""
-    interp = Interpreter(project)
-    interp.run()
+    interp = run_analysis(project)
     known = redactions(interp)
     if known is not None:
-        interp = Interpreter(project, known.calls, known.names)
-        interp.run()
+        interp = run_analysis(project, known.calls, known.names, short_names=interp.names.short)
     return interp
 
 

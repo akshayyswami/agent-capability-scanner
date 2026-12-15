@@ -26,6 +26,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 - The answer to a LangGraph `interrupt` is a `user-input` source in the graph.
 - A model with one tool is linked to the side effect that uses its arguments, also when the code does not compare the tool's name.
+- Large projects are analyzed much faster, with the same output. The analysis skips functions that would find the same values again, and code that reads attributes in a loop no longer makes it go on for hours. In a project where such a loop makes too many names, a call the catalog does not describe can be shown with a short name (`lib..send`).
 
 ### Fixed
 
