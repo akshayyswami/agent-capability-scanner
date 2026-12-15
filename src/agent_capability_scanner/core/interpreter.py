@@ -193,6 +193,8 @@ class Interpreter:
         self.unknown_wrappers: dict[Site, bool] = {}
         self.kept_as_written: set[Site] = set()
         self.settled = True
+        # What the calls inside the running call to outside code gave, each worked out once.
+        self.inner: dict[Hashable, Values] | None = None
         # What was already worked out about a set of values, or about a class.
         self._calls: dict[Values, list[tuple[Atom, Values]]] = {}
         self._mro: dict[str, list[str]] = {}
@@ -332,6 +334,24 @@ class Interpreter:
     ) -> Values:
         if isinstance(atom, Func):
             return self.call_function(frame, atom, args, site)
+        if self.inner is None:
+            self.inner = {}
+            try:
+                return self.call_other(frame, atom, args, node, site)
+            finally:
+                self.inner = None
+        # A call made by the code outside the project that is being called, as `to_thread` does.
+        # With `f = partial(loop.run_in_executor, None, f)` it leads back to itself. It has
+        # nothing to add then: its result is what the call under way is finding out.
+        call = (atom, site, args.pos, frozenset(args.kw.items()), args.star, args.kwstar)
+        if call not in self.inner:
+            self.inner[call] = EMPTY
+            self.inner[call] = self.call_other(frame, atom, args, node, site)
+        return self.inner[call]
+
+    def call_other(
+        self, frame: Frame, atom: Atom, args: Args, node: ast.Call | None, site: Site
+    ) -> Values:
         if isinstance(atom, Cls):
             return self.instantiate(frame, atom, args, site)
         if isinstance(atom, Obj):

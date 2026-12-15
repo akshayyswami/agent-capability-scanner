@@ -35,3 +35,4 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - `**arguments` from a model could replace an argument that the code had already given.
 - A tool handled in a `match` on its name and arguments was reported as having no code.
 - Files below `Path.home()` and `Path.cwd()` were not seen as files.
+- A scan ended in a `RecursionError` when a call led back to itself, for example after `func = partial(func, *args)`. `starlette` has such code.

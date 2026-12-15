@@ -126,6 +126,36 @@ result = chosen()
         "z2.py": "from z3 import later\n",
         "z3.py": "from app import outer\n\nlater = outer(input())\n",
     },
+    # `call` gets the two partials when each already holds the other. The value comes later.
+    "a partial in a circle that gets its argument late": {
+        "app.py": """
+from functools import partial
+from w1 import value
+from y1 import handed
+
+
+def same(*args):
+    return args[0]
+
+
+def call(func):
+    return func()
+
+
+one = two = same
+while True:
+    one = partial(two, value)
+    two = partial(one, "a")
+result = call(handed)
+""",
+        "w1.py": "from w2 import value\n",
+        "w2.py": "from w3 import value\n",
+        "w3.py": "from w4 import value\n",
+        "w4.py": "from w5 import value\n",
+        "w5.py": "value = input()\n",
+        "y1.py": "from y2 import handed\n",
+        "y2.py": "from app import two as handed\n",
+    },
     "a decorator that stays unknown": {
         "app.py": """
 @missing

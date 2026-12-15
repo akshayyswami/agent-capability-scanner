@@ -34,12 +34,15 @@ from agent_capability_scanner.core.values import (
     Values,
     is_column,
     strings,
+    union,
     without_columns,
 )
 
 EXT: dict[str, ExtHandler] = {}
 INST: dict[str, InstHandler] = {}
 PARTIAL = "functools.partial"
+# With this many partials in each other, the ways through them are not told apart.
+MAX_PARTS = 8
 
 
 @register(
@@ -220,6 +223,9 @@ def _call_partial(inst: Inst, ctx: CallCtx) -> Values | None:
     if inst.member:
         return None
     entries = ctx.interp.heap.entries(inst.site)
+    parts, circle = _parts(inst, ctx)
+    if circle or len(parts) > MAX_PARTS:
+        return _call_in_any_order(parts, ctx)
     count = max((int(text) for text in strings(frozenset(entries.get("count", ())))), default=0)
     stored = tuple(frozenset(entries.get(f"i:{index}", ())) for index in range(count))
     keywords = {key[2:]: frozenset(v) for key, v in entries.items() if key.startswith("k:")}
@@ -233,6 +239,41 @@ def _call_partial(inst: Inst, ctx: CallCtx) -> Values | None:
     )
     func = frozenset(entries.get("func", ()))
     return ctx.interp.call(ctx.frame, func, args, ctx.node, ctx.site)
+
+
+def _parts(inst: Inst, ctx: CallCtx) -> tuple[list[Inst], bool]:
+    """The partials this one is made of, and whether it is one of them: `f = partial(f, x)`."""
+    parts, at, circle = [inst], 0, False
+    while at < len(parts):
+        for atom in sorted(ctx.interp.heap.get(parts[at].site, "func"), key=repr):
+            if isinstance(atom, Inst) and atom.kind == PARTIAL and not atom.member:
+                circle = circle or atom == inst
+                if atom not in parts:
+                    parts.append(atom)
+        at += 1
+    return parts, circle
+
+
+def _call_in_any_order(parts: list[Inst], ctx: CallCtx) -> Values:
+    """In a circle, each lap puts more arguments before the others: any can end up anywhere."""
+    from agent_capability_scanner.core.interpreter import Args
+
+    funcs: set[Atom] = set()
+    star = set(union(*ctx.args.pos, ctx.args.star))
+    kwstar = set(ctx.args.kwstar)
+    keywords = dict(ctx.args.kw)
+    for part in parts:
+        for key, values in ctx.interp.heap.entries(part.site).items():
+            if key == "func":
+                funcs |= {a for a in values if a not in parts}
+            elif key == "kwstar":
+                kwstar |= values
+            elif key == "star" or key.startswith("i:"):
+                star |= values
+            elif key.startswith("k:"):
+                keywords[key[2:]] = keywords.get(key[2:], EMPTY) | values
+    args = Args((), keywords, frozenset(star), frozenset(kwstar))
+    return ctx.interp.call(ctx.frame, frozenset(funcs), args, ctx.node, ctx.site)
 
 
 INST[PARTIAL] = _call_partial
