@@ -177,7 +177,7 @@ EXPECTED: dict[str, Facts] = {
     ),
     "app_08": expect(
         contexts={LANGCHAIN},
-        sources={"app.py:load_queue:file", "app.py:run:user-input"},
+        sources={"app.py:load_queue:file", "app.py:run:user-input", "app.py:review:user-input"},
         tools={"forward_message"},
         effects={"tools.py:forward_message:email"},
         flows_into={("app.py:load_queue:file", LANGCHAIN)},

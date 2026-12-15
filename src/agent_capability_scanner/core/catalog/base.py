@@ -20,6 +20,7 @@ from agent_capability_scanner.core.values import (
     Site,
     Taint,
     Values,
+    constants,
     strings,
 )
 
@@ -83,7 +84,9 @@ class CallCtx:
         return self.interp.deep(self.args.all())
 
     def source(self, kind: str, api: str, site: Site | None = None) -> Taint:
-        return self.interp.source(self.frame, site or self.site, kind, api)
+        taint = self.interp.source(self.frame, site or self.site, kind, api)
+        self.interp.record.sources[taint.node].asked_with.update(self.everything())
+        return taint
 
     def effect(
         self,
@@ -107,7 +110,17 @@ class CallCtx:
         return {label: self.arg(i, n) for label, (i, n) in names.items() if self.has(i, n)}
 
     def keywords(self, *skip: str) -> dict[str, Values]:
-        return {name: values for name, values in self.args.kw.items() if name not in skip}
+        """The keyword arguments by name, including those unpacked with `**`."""
+        found = {name: values for name, values in self.args.kw.items() if name not in skip}
+        for atom in self.args.kwstar:
+            if not isinstance(atom, DictV):
+                found["**"] = found.get("**", EMPTY) | {atom}
+                continue
+            for entry, held in self.interp.heap.entries(atom.site).items():
+                name = entry[2:] if entry.startswith("k:") else "**" if entry == ANY_KEY else ""
+                if name and name not in skip:
+                    found[name] = found.get(name, EMPTY) | frozenset(held)
+        return found
 
     def not_checked(self, reason: str) -> None:
         self.interp.not_checked(self.frame, self.site, reason)
@@ -133,9 +146,9 @@ def method(inst: Inst) -> str:
 
 def dict_lookup(heap: Heap, atom: DictV, key: Values) -> Values:
     entries = heap.entries(atom.site)
-    names = strings(key)
+    names = constants(key)
     found: set[Atom] = set(entries.get(ANY_KEY, ()))
-    if names and len(names) == len(key):
+    if names:
         for name in names:
             found |= entries.get(f"k:{name}", set())
     else:
@@ -146,8 +159,8 @@ def dict_lookup(heap: Heap, atom: DictV, key: Values) -> Values:
 
 
 def put_entry(interp: Interpreter, site: Site, key: Values, values: Values) -> None:
-    names = strings(key)
-    if names and len(names) == len(key):
+    names = constants(key)
+    if names:
         for name in names:
             interp.heap_add(site, f"k:{name}", values)
     else:

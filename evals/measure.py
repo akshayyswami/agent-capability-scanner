@@ -1,8 +1,9 @@
 """Print ONE JSON object holding every number the README quotes.
 
-At this milestone there is no scanner yet, so the numbers describe the labeled apps: how many
-there are and how many labels a run of the app actually shows. A label that a run does not
-show, or a clean twin that misbehaves, makes this exit non-zero.
+Two things are measured. The labeled apps: how many there are, and whether a run of each app
+shows what its label says. And this scanner on those apps: precision, recall, and how many
+findings name the right guard class and the right function. A label that a run does not show,
+a planted fault the scanner misses, or a finding on a clean twin makes this exit non-zero.
 
 Deterministic: the model is a stand-in, nothing is sent over the network.
 """
@@ -15,6 +16,8 @@ import sys
 
 from harness.labels import Corpus, load
 from harness.proofs import APPS, PROOFS, Observation, observe
+from scan_corpus import scan_corpus
+from score import score
 
 
 def unproven(corpus: Corpus, seen: dict[str, Observation]) -> list[str]:
@@ -47,6 +50,34 @@ def unproven(corpus: Corpus, seen: dict[str, Observation]) -> list[str]:
     return problems
 
 
+def scanner(corpus: Corpus) -> tuple[dict[str, object], list[str]]:
+    """Score this scanner against the labels."""
+    findings, not_checked = scan_corpus()
+    labels = {(fault.app, fault.category): fault for fault in corpus.faults}
+    reported = {(row["app"], row["category"]) for row in findings}
+    problems = [
+        f"{labels[key].id}: the scanner misses it" for key in sorted(set(labels) - reported)
+    ]
+    problems += [
+        f"{app}: false {category} finding" for app, category in sorted(reported - set(labels))
+    ]
+    guards, sinks = 0, 0
+    for key, fault in sorted(labels.items()):
+        rows = [row for row in findings if (row["app"], row["category"]) == key]
+        right = [row["guard"] for row in rows] and {row["guard"] for row in rows} == {fault.guard}
+        guards += bool(right)
+        if rows and not right:
+            problems.append(f"{fault.id}: wrong guard class")
+        place = f"{fault.sink_file}:{fault.sink_function}"
+        sinks += any(row["sink"] == place for row in rows)
+    return {
+        **score(findings, corpus),
+        "guard_class_right": guards,
+        "function_right": sinks,
+        "places_not_checked": sum(not_checked.values()),
+    }, problems
+
+
 def measure() -> tuple[dict[str, object], list[str]]:
     """Run every app and return the figures and the problems."""
     corpus = load()
@@ -55,7 +86,8 @@ def measure() -> tuple[dict[str, object], list[str]]:
         return {}, ["app folders, labels and proofs do not list the same apps"]
     with contextlib.redirect_stdout(sys.stderr):
         seen = {app: observe(app) for app in sorted(folders)}
-    problems = unproven(corpus, seen)
+    scored, wrong = scanner(corpus)
+    problems = [*unproven(corpus, seen), *wrong]
     faulty = {fault.app for fault in corpus.faults}
     figures: dict[str, object] = {
         "faulty_apps": len(faulty),
@@ -63,6 +95,7 @@ def measure() -> tuple[dict[str, object], list[str]]:
         "labels": len(corpus.faults),
         "apps_run": len(seen),
         "problems": len(problems),
+        "scanner": scored,
     }
     return figures, problems
 

@@ -28,7 +28,7 @@ SCHEMA = "agent-capability-scanner/graph/1"
 
 
 @dataclass
-class _Tool:
+class ToolNode:
     name: str
     site: Site
     framework: str
@@ -42,7 +42,9 @@ class _Tool:
         return f"tool:{self.site.file}:{self.site.line}:{self.site.col}:{self.name}"
 
 
-class _Builder:
+class GraphBuilder:
+    """Builds the graph once. `paths.py` reads the tools, effects and edges it found."""
+
     def __init__(self, interp: Interpreter) -> None:
         self.interp = interp
         self.record = interp.record
@@ -51,6 +53,8 @@ class _Builder:
         self.not_checked: set[tuple[str, int, str]] = set()
         self.sources: dict[str, SourceEvent] = dict(self.record.sources)
         self.hosted_inputs: dict[str, set[str]] = {}
+        self.tool_nodes: list[ToolNode] = []
+        self.effect_nodes: list[EffectEvent] = []
 
     def deep(self, values: Iterable[Atom]) -> frozenset[Taint]:
         return self.interp.deep(frozenset(values))
@@ -63,13 +67,14 @@ class _Builder:
 
     # Steps ------------------------------------------------------------------------------
 
-    def tools(self) -> dict[tuple[Site, str], _Tool]:
-        tools: dict[tuple[Site, str], _Tool] = {}
+    def tools(self) -> dict[tuple[Site, str], ToolNode]:
+        tools: dict[tuple[Site, str], ToolNode] = {}
         for context in sorted(self.record.contexts.values(), key=lambda c: c.node_id):
             found = resolve(self.interp, frozenset(context.tools))
             for tool in found.tools:
                 node = tools.setdefault(
-                    (tool.site, tool.name), _Tool(tool.name, tool.site, tool.framework, tool.hosted)
+                    (tool.site, tool.name),
+                    ToolNode(tool.name, tool.site, tool.framework, tool.hosted),
                 )
                 node.offered_by.add(context.node_id)
                 node.impls |= {impl.qual for impl in tool.impls}
@@ -91,13 +96,13 @@ class _Builder:
         for registered in self.record.registered.values():
             node = tools.setdefault(
                 (registered.site, registered.name),
-                _Tool(registered.name, registered.site, registered.framework),
+                ToolNode(registered.name, registered.site, registered.framework),
             )
             node.offered_by |= registered.offered_by
             node.impls.add(registered.impl)
         return tools
 
-    def link(self, tools: dict[tuple[Site, str], _Tool], effects: list[EffectEvent]) -> None:
+    def link(self, tools: dict[tuple[Site, str], ToolNode], effects: list[EffectEvent]) -> None:
         """Find the code behind tools the model SDK only names (dict tools)."""
         tables: dict[str, set[str]] = {}
         for cells in self.interp.heap.cells.values():
@@ -123,6 +128,28 @@ class _Builder:
             for effect in effects:
                 if any((c, tool.name) in effect.guards for c in tool.offered_by):
                     tool.inline.add(effect.node_id)
+        self.link_single(tools, effects)
+
+    def link_single(
+        self, tools: dict[tuple[Site, str], ToolNode], effects: list[EffectEvent]
+    ) -> None:
+        """A model with one tool needs no check of the name before its arguments are used."""
+        offered: dict[str, list[ToolNode]] = {}
+        for tool in tools.values():
+            for context in tool.offered_by:
+                offered.setdefault(context, []).append(tool)
+        for context, theirs in offered.items():
+            if len(theirs) != 1 or theirs[0].impls or theirs[0].inline or theirs[0].hosted:
+                continue
+            for effect in effects:
+                given = self.deep(a for values in effect.arguments.values() for a in values)
+                # A bare name is an argument of a tool call. `.x` and `[x]` are other fields.
+                if any(
+                    mark.kind == "model" and mark.node == context and mark.part[:1] not in ".["
+                    for mark in given
+                    if mark.part
+                ):
+                    theirs[0].inline.add(effect.node_id)
 
     def effects(self) -> list[EffectEvent]:
         found = []
@@ -166,6 +193,8 @@ class _Builder:
         effects = self.effects()
         tools = self.tools()
         self.link(tools, effects)
+        self.tool_nodes = sorted(tools.values(), key=lambda t: t.node_id)
+        self.effect_nodes = effects
         covered: dict[str, set[str]] = {}
         reachable: set[str] = set()
         for tool in sorted(tools.values(), key=lambda t: t.node_id):
@@ -185,23 +214,23 @@ class _Builder:
             returned: set[Atom] = set()
             for impl in tool.impls:
                 returned |= self.interp.returns_of(impl)
-            sources = sorted(t.node for t in self.deep(returned) if t.kind == "source")
+            sources = sorted({t.node for t in self.deep(returned) if t.kind == "source"})
             for source in sources:
                 self.edge("read-by", source, tool.node_id)
             if sources:
                 for offering in sorted(tool.offered_by):
                     self.edge("returns-to", tool.node_id, offering)
-            if not tool.impls and not tool.inline and not tool.hosted:
+            handled = any((c, tool.name) in self.record.handled for c in tool.offered_by)
+            if not (tool.impls or tool.inline or tool.hosted or handled):
                 self.flag(tool.site, f"no code found that runs the tool '{tool.name}'")
 
         for context in sorted(self.record.contexts.values(), key=lambda c: c.node_id):
             inputs: set[Atom] = set(context.inputs)
             for qual in context.input_functions:
                 inputs |= self.interp.returns_of(qual)
-            for taint in sorted(self.deep(inputs), key=repr):
-                node = getattr(taint, "node", "")
-                if node and node != context.node_id:
-                    self.edge("flows-into", node, context.node_id)
+            reaching = {t.node for t in self.deep(inputs) if t.kind in ("source", "model")}
+            for node in sorted(reaching - {context.node_id}):
+                self.edge("flows-into", node, context.node_id)
             for source in sorted(self.hosted_inputs.get(context.node_id, ())):
                 self.edge("flows-into", source, context.node_id)
 
@@ -242,7 +271,7 @@ class _Builder:
         return not (key[2] == ROOT and key[0] in self.interp.called)
 
     def output(
-        self, tools: dict[tuple[Site, str], _Tool], effects: list[EffectEvent]
+        self, tools: dict[tuple[Site, str], ToolNode], effects: list[EffectEvent]
     ) -> dict[str, Any]:
         contexts = [
             {
@@ -312,4 +341,4 @@ class _Builder:
 
 
 def build(interp: Interpreter, skipped: list[Skipped]) -> dict[str, Any]:
-    return _Builder(interp).run(skipped)
+    return GraphBuilder(interp).run(skipped)

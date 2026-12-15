@@ -23,23 +23,23 @@ from agent_capability_scanner.core.values import (
     EMPTY,
     KEYS,
     Atom,
+    Cls,
     DictV,
     Ext,
     Inst,
     ListV,
     Meth,
+    Obj,
     Str,
     Values,
+    is_column,
+    strings,
+    without_columns,
 )
 
 EXT: dict[str, ExtHandler] = {}
 INST: dict[str, InstHandler] = {}
 PARTIAL = "functools.partial"
-
-
-@register(EXT, "builtins.input")
-def _input(ctx: CallCtx) -> Values:
-    return frozenset({ctx.source("user-input", "builtins.input")})
 
 
 @register(
@@ -53,7 +53,9 @@ def _input(ctx: CallCtx) -> Values:
     "collections.deque",
 )
 def _collect(ctx: CallCtx) -> Values:
-    return new_list(ctx.interp, ctx.site, ctx.interp.heap.iterate(ctx.arg(0, "iterable")))
+    given = ctx.arg(0, "iterable")
+    made = new_list(ctx.interp, ctx.site, without_columns(ctx.interp.heap.iterate(given)))
+    return made | {a for a in given if is_column(a)}
 
 
 @register(EXT, "builtins.dict", "collections.OrderedDict")
@@ -76,11 +78,14 @@ def _fill_dict(ctx: CallCtx, initial: Values) -> Values:
     for atom in initial:
         if isinstance(atom, DictV):
             merge_dicts(ctx.interp, ctx.site, frozenset({atom}))
+        elif atom == Ext("os.environ"):
+            every = ctx.interp.leak(ctx.frame, "secret", ctx.site, "the environment", "env")
+            ctx.interp.heap_add(ctx.site, ANY_KEY, frozenset({every}))
         else:
-            ctx.interp.heap_add(ctx.site, ANY_KEY, ctx.deep(frozenset({atom})))
+            ctx.interp.heap_add(ctx.site, ANY_KEY, without_columns(ctx.deep(frozenset({atom}))))
     for name, values in ctx.args.kw.items():
         put_entry(ctx.interp, ctx.site, frozenset({Str(name)}), values)
-    return frozenset({DictV(ctx.site)})
+    return frozenset({DictV(ctx.site)}) | {a for a in initial if is_column(a)}
 
 
 @register(EXT, "builtins.iter")
@@ -203,6 +208,8 @@ def _partial(ctx: CallCtx) -> Values:
         interp.heap_add(site, f"i:{index}", values)
     for name, values in ctx.args.kw.items():
         interp.heap_add(site, f"k:{name}", values)
+    # A plain number has no value here, so the count is kept apart from the values.
+    interp.heap_add(site, "count", frozenset({Str(str(len(ctx.args.pos) - 1))}))
     interp.heap_add(site, "star", ctx.args.star)
     interp.heap_add(site, "kwstar", ctx.args.kwstar)
     return frozenset({Inst(PARTIAL, site)})
@@ -214,7 +221,7 @@ def _call_partial(inst: Inst, ctx: CallCtx) -> Values | None:
     if inst.member:
         return None
     entries = ctx.interp.heap.entries(inst.site)
-    count = sum(1 for key in entries if key.startswith("i:"))
+    count = max((int(text) for text in strings(frozenset(entries.get("count", ())))), default=0)
     stored = tuple(frozenset(entries.get(f"i:{index}", ())) for index in range(count))
     keywords = {key[2:]: frozenset(v) for key, v in entries.items() if key.startswith("k:")}
     for name, values in ctx.args.kw.items():
@@ -232,7 +239,7 @@ def _call_partial(inst: Inst, ctx: CallCtx) -> Values | None:
 INST[PARTIAL] = _call_partial
 
 
-@register(EXT, "builtins.print", "builtins.setattr", "builtins.delattr", "builtins.id")
+@register(EXT, "builtins.setattr", "builtins.delattr", "builtins.id")
 def _nothing(ctx: CallCtx) -> Values:
     return EMPTY
 
@@ -244,7 +251,85 @@ def call_method(meth: Meth, ctx: CallCtx) -> Values:
         return _list_method(receiver, name, ctx)
     if isinstance(receiver, DictV):
         return _dict_method(receiver, name, ctx)
+    if isinstance(receiver, Obj):
+        return _model_method(receiver, name, ctx)
+    if isinstance(receiver, Cls):
+        return _class_method(receiver, name, ctx)
     return ctx.everything()
+
+
+# What pydantic models, dataclasses and named tuples can do without any code in the project.
+COPIES = frozenset({"model_copy", "copy", "_replace"})
+DUMPS = frozenset({"model_dump", "dict", "_asdict", "model_dump_json", "json"})
+
+
+# Class methods that make an object from data.
+READERS = frozenset(
+    {"model_validate", "model_validate_json", "parse_obj", "parse_raw", "from_orm", "_make"}
+)
+
+
+def is_model_method(name: str) -> bool:
+    return name in COPIES or name in DUMPS
+
+
+def is_class_method(name: str) -> bool:
+    return name in READERS or name == "model_construct"
+
+
+def _class_method(receiver: Cls, name: str, ctx: CallCtx) -> Values:
+    """`Claim.model_validate(row)`: an object of the class with what the data holds."""
+    from agent_capability_scanner.core.interpreter import Args
+
+    if name == "model_construct":
+        return ctx.interp.instantiate(ctx.frame, receiver, ctx.args, ctx.site)
+    given = ctx.arg(0, "obj") | ctx.arg(0, "json_data")
+    tables = frozenset(a for a in given if isinstance(a, DictV))
+    made: Values = EMPTY
+    if tables:
+        made = ctx.interp.instantiate(ctx.frame, receiver, Args(kwstar=tables), ctx.site)
+    rest = ctx.deep(given - tables) | {a for a in given if is_column(a)}
+    return made | ctx.interp.read_as(ctx.frame, rest, receiver.qual, ctx.site)
+
+
+@register(EXT, "dataclasses.asdict", "builtins.vars")
+def _as_dict(ctx: CallCtx) -> Values:
+    """Every field of an object by its name, as `model_dump` gives them."""
+    given = ctx.arg(0, "obj")
+    objects = [a for a in sorted(given, key=repr) if isinstance(a, Obj)]
+    found = set(ctx.deep(given - frozenset(objects)))
+    for atom in objects:
+        found |= _model_method(atom, "model_dump", ctx)
+    return frozenset(found)
+
+
+@register(EXT, "dataclasses.field", "pydantic.Field", "pydantic.fields.Field", "attrs.field")
+def _field(ctx: CallCtx) -> Values:
+    """A field's value when nobody gives one: the default, or what its factory returns."""
+    from agent_capability_scanner.core.interpreter import Args
+
+    default = ctx.arg(0, "default") if ctx.has(0, "default") else EMPTY
+    factory = ctx.args.kw.get("default_factory", EMPTY) | ctx.args.kw.get("factory", EMPTY)
+    made = ctx.interp.call(ctx.frame, factory, Args(), ctx.node, ctx.site) if factory else EMPTY
+    return default | made
+
+
+def _model_method(receiver: Obj, name: str, ctx: CallCtx) -> Values:
+    """`settings.model_dump()` holds every field, apart from those it is told to leave out."""
+    heap = ctx.interp.heap
+    if name in COPIES:
+        return frozenset({receiver}) | ctx.everything()
+    left_out = set(strings(heap.iterate(ctx.args.kw.get("exclude", EMPTY))))
+    asked_for = set(strings(heap.iterate(ctx.args.kw.get("include", EMPTY))))
+    held: set[Atom] = set()
+    for entry, values in list(heap.entries(receiver.site).items()):
+        field = entry.removeprefix("a:")
+        if field == entry or field in left_out or (asked_for and field not in asked_for):
+            continue
+        held |= values
+        if not name.endswith("json"):
+            put_entry(ctx.interp, ctx.site, frozenset({Str(field)}), frozenset(values))
+    return ctx.deep(frozenset(held)) if name.endswith("json") else frozenset({DictV(ctx.site)})
 
 
 # Methods after which an element may sit at a different index than before.
@@ -289,7 +374,8 @@ def _dict_method(receiver: DictV, name: str, ctx: CallCtx) -> Values:
     heap = ctx.interp.heap
     interp = ctx.interp
     if name in ("get", "pop"):
-        return dict_lookup(heap, receiver, ctx.arg(0, "")) | ctx.arg(1, "")
+        found = interp.lookup(ctx.frame, receiver, ctx.arg(0, ""), ctx.site)
+        return found | ctx.arg(1, "")
     if name == "setdefault":
         put_entry(interp, receiver.site, ctx.arg(0, ""), ctx.arg(1, ""))
         return dict_lookup(heap, receiver, ctx.arg(0, ""))

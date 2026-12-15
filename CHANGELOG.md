@@ -14,3 +14,23 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - The graph covers the OpenAI SDK, the Anthropic SDK, Bedrock through boto3, LangChain and LangGraph, and MCP servers built with `MCPServer` (mcp 2.x) or `FastMCP` (mcp 1.x).
 - A `not_checked` list in the graph for what the analyzer could not follow: unreadable files, tool lists it cannot resolve, tools with no code found, names chosen at run time, unsupported frameworks and model SDKs, and calls from a tool into packages it does not describe.
 - Acceptance tests that check the graph of each of the 20 sample apps.
+- `agent-capability-scanner scan PATH`: findings as JSON or SARIF 2.1.0 (`--format sarif`, `-o FILE`). Exit code 1 when there are findings, unless `--exit-zero` is given.
+- `action` findings: untrusted text reaches a model that can pick the target of a side effect, through a tool or in code that acts on its answer. Each has the file and line of every step, the checks that were seen, and a guard class: `unguarded` or `prompt-only`.
+- A `guarded` list in the output for the paths that the code limits, and by what: a person's answer, a LangGraph interrupt, a fixed list, a pattern, one folder, an upper bound, or a fixed target.
+- Leak findings for keys, personal data, internal host names and private IP addresses that reach a prompt, a tool result or a log, such as `secret-in-prompt`. Values that the code takes out first are not reported.
+- `not_checked` entries for checks that cannot be read, such as a policy package, a policy service or a pattern that is only known at run time.
+- Precision and recall of the scanner on the sample apps, measured by `make evals`. `make check` fails if a fault is missed or a clean twin is flagged.
+- The analyzer knows `pandas`, `aiosmtplib`, `boto3.resource`, pydantic settings, `rich` consoles and the column names in the text of a query. It follows rows into dataclasses and pydantic models, defaults of fields, and `@contextmanager` functions.
+
+### Changed
+
+- The answer to a LangGraph `interrupt` is a `user-input` source in the graph.
+- A model with one tool is linked to the side effect that uses its arguments, also when the code does not compare the tool's name.
+
+### Fixed
+
+- A tool wrapped by a decorator of the project was also analyzed without the wrapper.
+- Arguments passed through two functions with `**kwargs` were lost.
+- `**arguments` from a model could replace an argument that the code had already given.
+- A tool handled in a `match` on its name and arguments was reported as having no code.
+- Files below `Path.home()` and `Path.cwd()` were not seen as files.

@@ -4,16 +4,20 @@ from __future__ import annotations
 
 import ast
 import builtins
+import re
 from typing import TYPE_CHECKING
 
 from agent_capability_scanner.core import catalog
 from agent_capability_scanner.core.interpreter import Args
+from agent_capability_scanner.core.sensitive import named_secret, rules, text_kinds
 from agent_capability_scanner.core.values import (
     ANY_KEY,
     CONTENTS,
     ELEMENTS,
     EMPTY,
     KEYS,
+    ROWS,
+    WRITTEN,
     Atom,
     Cls,
     DictV,
@@ -27,7 +31,14 @@ from agent_capability_scanner.core.values import (
     Str,
     Taint,
     Values,
-    strings,
+    bind_to,
+    constants,
+    is_column,
+    leaks,
+    model_taints,
+    one_row,
+    without_columns,
+    without_leaks,
 )
 
 if TYPE_CHECKING:
@@ -35,6 +46,24 @@ if TYPE_CHECKING:
 
 BUILTINS = frozenset(dir(builtins))
 MAX_STRING = 2000
+# Longer text is still searched for rules and keys, up to this size.
+MAX_TEXT = 200_000
+# String methods that answer a question about the text instead of returning it.
+ANSWERS = frozenset(
+    {
+        "startswith",
+        "endswith",
+        "isdigit",
+        "isalnum",
+        "isalpha",
+        "isidentifier",
+        "isnumeric",
+        "isspace",
+        "count",
+        "find",
+        "index",
+    }
+)
 
 
 class Expressions:
@@ -121,11 +150,9 @@ class Expressions:
         if node is None:
             return EMPTY
         if isinstance(node, ast.Constant):
-            if isinstance(node.value, str) and len(node.value) <= MAX_STRING:
-                return frozenset({Str(node.value)})
-            return EMPTY
+            return self.constant(node)
         if isinstance(node, ast.Name):
-            return self.lookup(node.id)
+            return self.cleaned(node, self.lookup(node.id))
         if isinstance(node, ast.Attribute):
             base = self.ev(node.value)
             site = self.site(node)
@@ -134,11 +161,11 @@ class Expressions:
                 found |= self.interp.attribute(self.frame, atom, node.attr, site)
             return frozenset(found)
         if isinstance(node, ast.Subscript):
-            return self.subscript(self.ev(node.value), node.slice)
+            return self.subscript(self.ev(node.value), node)
         if isinstance(node, ast.Call):
             return self.call_expr(node)
         if isinstance(node, ast.JoinedStr):
-            return self.deep(self._union(part for part in node.values))
+            return self.joined(node)
         if isinstance(node, ast.FormattedValue):
             return self.deep(self.ev(node.value) | self.ev(node.format_spec))
         if isinstance(node, ast.BinOp):
@@ -146,9 +173,9 @@ class Expressions:
         if isinstance(node, ast.BoolOp):
             return self._union(node.values)
         if isinstance(node, ast.UnaryOp):
-            return self.deep(self.ev(node.operand))
+            return without_leaks(self.deep(self.ev(node.operand)))
         if isinstance(node, ast.Compare):
-            return self.deep(self._union([node.left, *node.comparators]))
+            return without_leaks(self.deep(self._union([node.left, *node.comparators])))
         if isinstance(node, ast.IfExp):
             self.ev(node.test)
             return self.ev(node.body) | self.ev(node.orelse)
@@ -185,6 +212,57 @@ class Expressions:
                 found |= self.ev(node)
         return frozenset(found)
 
+    def constant(self, node: ast.Constant) -> Values:
+        text = node.value
+        if not isinstance(text, str) or len(text) > MAX_TEXT:
+            return EMPTY
+        found: set[Atom] = {Str(text)} if len(text) <= MAX_STRING else set()
+        site = self.site(node)
+        for kind in text_kinds(text):
+            found.add(self.interp.leak(self.frame, kind, site, "text in the code", "text"))
+        sentences = rules(text)
+        if sentences:
+            found.add(self.interp.rule(site, sentences))
+        return frozenset(found)
+
+    def cleaned(self, node: ast.Name, values: Values) -> Values:
+        """Leave out the leak values the code has replaced in this variable by this line."""
+        done = self.interp.cleaned.get((self.frame.key, node.id))
+        if not done:
+            return values
+        gone = {mark for line, marks in done if node.lineno > line for mark in marks}
+        return frozenset(a for a in values if not (isinstance(a, Taint) and a.node in gone))
+
+    def joined(self, node: ast.JoinedStr) -> Values:
+        """An f-string. If the code writes the host of a URL, the model cannot choose it."""
+        parts: list[tuple[str | None, Values]] = []
+        for part in node.values:
+            values = self.ev(part)
+            literal = part.value if isinstance(part, ast.Constant) else None
+            parts.append((literal if isinstance(literal, str) else None, values))
+        every = self.deep(frozenset(atom for _, values in parts for atom in values))
+        return bind_to(every, "host") if self.host_is_fixed(parts) else every
+
+    def host_is_fixed(self, parts: list[tuple[str | None, Values]]) -> bool:
+        """Whether the text before the first piece of model output already ends the host."""
+        before = ""
+        opaque = False
+        for literal, values in parts:
+            if literal is None:
+                if any(isinstance(a, Taint) and a.kind == "model" for a in self.deep(values)):
+                    break
+                known = constants(values)
+                if len(known) == 1:
+                    literal = known[0]
+                else:
+                    # A base address from a setting: what follows has to start a path.
+                    before, opaque = "", True
+                    continue
+            before += literal
+        if opaque:
+            return before.startswith("/")
+        return url_host(before) is not None or (before.startswith("/") and before[1:2] != "/")
+
     def define_lambda(self, node: ast.Lambda) -> Values:
         qual = self.project.quals[id(node)]
         self.remember_defaults(qual, node.args)
@@ -210,26 +288,40 @@ class Expressions:
             site = Site(info.file, info.node.lineno, info.node.col_offset, "yield")
             self.interp.heap_add(site, ELEMENTS, values)
 
-    def subscript(self, values: Values, key_node: ast.expr) -> Values:
+    def subscript(self, values: Values, node: ast.Subscript) -> Values:
+        key_node = node.slice
         if isinstance(key_node, ast.Slice):
             self.ev(key_node)
-            return frozenset(a for a in values if isinstance(a, ListV | Taint)) | self._contents(
-                values
-            )
+            found = {a for a in values if isinstance(a, ListV | Taint)} | self._contents(values)
+            # `key[:4]` shows a few characters, not the key.
+            return frozenset(a for a in found if not (isinstance(a, Taint) and a.kind == "secret"))
         key = self.ev(key_node)
         index = key_node.value if isinstance(key_node, ast.Constant) else None
-        found: set[Atom] = set()
+        names = constants(key)
+        found = set()
         for atom in values:
             if isinstance(atom, DictV):
-                found |= self.dict_lookup(atom, key)
+                found |= self.dict_lookup(atom, key, node)
             elif isinstance(atom, ListV):
                 cell = self.heap.get(atom.site, f"i:{index}") if isinstance(index, int) else EMPTY
                 found |= cell or self.heap.get(atom.site, ELEMENTS)
             elif isinstance(atom, Inst):
                 found |= self.heap.get(atom.site, CONTENTS)
+            elif isinstance(atom, Ext):
+                found |= catalog.ext_item(self.interp, self.frame, atom, names, self.site(node))
             elif isinstance(atom, Taint):
-                found.add(atom)
+                if isinstance(index, int) and is_column(atom):
+                    # `rows[0]` is one row, `row[0]` one field of it.
+                    found |= one_row(frozenset({atom})) if atom.bound == ROWS else EMPTY
+                else:
+                    found |= self.item(frozenset({atom}), names, self.site(node))
         return frozenset(found)
+
+    def item(self, values: Values, names: list[str], site: Site) -> Values:
+        if not names:
+            return values
+        each = [self.interp.entry(self.frame, values, name, site) for name in names]
+        return frozenset().union(*each)
 
     def _contents(self, values: Values) -> Values:
         found: set[Atom] = set()
@@ -238,22 +330,35 @@ class Expressions:
                 found |= self.heap.get(atom.site, CONTENTS)
         return frozenset(found)
 
-    def dict_lookup(self, atom: DictV, key: Values) -> Values:
-        return catalog.dict_lookup(self.heap, atom, key)
+    def dict_lookup(self, atom: DictV, key: Values, node: ast.AST) -> Values:
+        return self.interp.lookup(self.frame, atom, key, self.site(node))
 
     def dict_literal(self, node: ast.Dict) -> Values:
         site = self.site(node)
         for key_node, value_node in zip(node.keys, node.values, strict=True):
             values = self.ev(value_node)
+            if isinstance(key_node, ast.Constant):
+                values = self.column(key_node.value, value_node, values)
             if key_node is None:
                 catalog.merge_dicts(self.interp, site, values)
                 continue
             self.put_entry(site, self.ev(key_node), values)
         return frozenset({DictV(site)})
 
+    def column(self, name: object, node: ast.expr, values: Values) -> Values:
+        """`{"email": row[2]}`: a column by number, named by where it is put."""
+        numbered = (
+            isinstance(node, ast.Subscript)
+            and isinstance(node.slice, ast.Constant)
+            and isinstance(node.slice.value, int)
+        )
+        if not numbered or not isinstance(name, str):
+            return values
+        return values | self.interp.field_leak(self.frame, values, name, self.site(node))
+
     def put_entry(self, site: Site, key: Values, values: Values) -> None:
-        names = strings(key)
-        if names and len(names) == len(key):
+        names = constants(key)
+        if names:
             for name in names:
                 self.interp.heap_add(site, f"k:{name}", values)
         else:
@@ -274,6 +379,14 @@ class Expressions:
                 self.interp.heap_add(site, f"i:{index}", values)
         return frozenset({ListV(site)})
 
+    def items(self, source: Values) -> Values:
+        """What `for x in source` binds, also when the source is a database cursor."""
+        found = self.heap.iterate(source)
+        for atom in source:
+            if isinstance(atom, Inst):
+                found |= catalog.waiting(self.frame.env, atom.site)
+        return found
+
     def comprehension(
         self, node: ast.ListComp | ast.SetComp | ast.GeneratorExp | ast.DictComp
     ) -> Values:
@@ -281,23 +394,30 @@ class Expressions:
         pushed = 0
         for generator in node.generators:
             source = self.ev(generator.iter)
-            self.assign(generator.target, self.heap.iterate(source))
+            self.assign(generator.target, self.items(source))
             self.frame.control.append(self.deep(source))
             pushed += 1
             for condition in generator.ifs:
                 self.frame.control.append(self.deep(self.ev(condition)))
                 pushed += 1
         if isinstance(node, ast.DictComp):
-            self.put_entry(site, self.ev(node.key), self.ev(node.value))
-            result: Values = frozenset({DictV(site)})
+            values = self.ev(node.value)
+            self.put_entry(site, self.ev(node.key), without_columns(values))
+            result = frozenset({DictV(site)}) | (values - without_columns(values))
         else:
-            self.interp.heap_add(site, ELEMENTS, self.ev(node.elt))
-            result = frozenset({ListV(site)})
+            values = self.ev(node.elt)
+            self.interp.heap_add(site, ELEMENTS, without_columns(values))
+            result = frozenset({ListV(site)}) | (values - without_columns(values))
         del self.frame.control[len(self.frame.control) - pushed :]
         return result
 
     def binop(self, left: Values, right: Values, op: ast.operator, node: ast.AST) -> Values:
         both = left | right
+        if isinstance(op, ast.BitAnd):
+            # `set(names) & ALLOWED` only keeps names that are in ALLOWED.
+            chosen = [side for side in (left, right) if not model_taints(self.deep(side))]
+            if len(chosen) == 1:
+                return chosen[0]
         found: set[Atom] = set(self.deep(both))
         site = self.site(node)
         if isinstance(op, ast.Div) and any(
@@ -313,7 +433,17 @@ class Expressions:
                 catalog.merge_dicts(self.interp, site, both)
                 found.add(DictV(site))
             found |= catalog.chain(self.interp, site, both)
+        if isinstance(op, ast.Add) and isinstance(node, ast.BinOp):
+            pieces = [(None, part) for part in self.added(node)]
+            if self.host_is_fixed(list(pieces)):
+                return bind_to(frozenset(found), "host")
         return frozenset(found)
+
+    def added(self, node: ast.expr) -> list[Values]:
+        """The operands of `a + b + c`, left to right."""
+        if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+            return [*self.added(node.left), self.ev(node.right)]
+        return [self.ev(node)]
 
     # Calls ------------------------------------------------------------------------------
 
@@ -321,14 +451,56 @@ class Expressions:
         site = self.site(node)
         if isinstance(node.func, ast.Name) and node.func.id == "super" and not node.args:
             return self.super_values()
-        callee = self.ev(node.func)
+        callee, untraced = self.callee(node.func)
         args = self.eval_args(node)
+        result: Values = EMPTY
+        if untraced:
+            assert isinstance(node.func, ast.Attribute)  # noqa: S101 - set by callee()
+            if all(isinstance(a, Taint) and a.node.startswith(WRITTEN) for a in untraced):
+                # A string written in the code: `PROMPT.format(...)` keeps the rules in it.
+                result = EMPTY if node.func.attr in ANSWERS else untraced
+            else:
+                result = self.untraced_method(node, node.func.attr, untraced, args)
+            known = any(isinstance(a, Taint) and a.kind != "outside" for a in untraced)
+            if known and not callee:
+                return result
         if not callee and isinstance(node.func, ast.Attribute):
             ctx = catalog.CallCtx(self.interp, self.frame, node, site, args)
             handled = catalog.fallback_method(node.func.attr, _dotted(node.func), ctx)
             if handled is not None:
-                return handled
-        return self.interp.call(self.frame, callee, args, node, site)
+                return handled | result
+        return result | self.interp.call(self.frame, callee, args, node, site)
+
+    def callee(self, func: ast.expr) -> tuple[Values, Values]:
+        """What is called, and apart from that the untraced data whose method is called."""
+        if not isinstance(func, ast.Attribute):
+            return self.ev(func), EMPTY
+        base = self.ev(func.value)
+        data = frozenset(a for a in base if isinstance(a, Taint))
+        found: set[Atom] = set()
+        for atom in base - data:
+            found |= self.interp.attribute(self.frame, atom, func.attr, self.site(func))
+        return frozenset(found), data
+
+    def untraced_method(self, node: ast.Call, name: str, data: Values, args: Args) -> Values:
+        site = self.site(node)
+        if name in ("get", "pop") and args.pos:
+            # Which entry is read depends on the key. What it holds does not.
+            rest = frozenset(atom for values in args.pos[1:] for atom in values)
+            return self.item(data, constants(args.pos[0]), site) | rest
+        passed = self.deep(args.all())
+        if name in catalog.ONE_ROW:
+            data = one_row(data)
+        elif name in catalog.ONE_VALUE:
+            data = without_columns(data)
+        if name in ANSWERS:
+            return without_leaks(data | passed)
+        if name == "replace" and len(args.pos) >= 2:
+            kept = catalog.take_out(self.interp, self.frame, site, args.pos[0], data)
+            if {"/", "\\"} & set(constants(args.pos[0])):
+                kept = bind_to(kept, "folder")
+            return kept | self.deep(args.pos[1])
+        return data | passed
 
     def eval_args(self, node: ast.Call) -> Args:
         pos: list[Values] = []
@@ -345,6 +517,7 @@ class Expressions:
                 pos.append(self.ev(arg))
         for keyword in node.keywords:
             values = self.ev(keyword.value)
+            values = self.column(keyword.arg, keyword.value, values)
             if keyword.arg is None:
                 kwstar |= values
             else:
@@ -387,6 +560,9 @@ class Expressions:
                             self.interp.heap_add(atom.site, entry, values)
                 elif isinstance(atom, Inst | Obj):
                     self.interp.heap_add(atom.site, CONTENTS, self.deep(values))
+                    # The headers of a mail message: who it goes to is one of them.
+                    for name in constants(key):
+                        self.interp.heap_add(atom.site, f"k:{name.lower()}", values)
         elif isinstance(target, ast.Tuple | ast.List):
             self.unpack(target, values)
         elif isinstance(target, ast.Starred):
@@ -415,8 +591,29 @@ class Expressions:
             part: set[Atom] = set()
             for atom in values:
                 cell = self.heap.get(atom.site, f"i:{index}") if isinstance(atom, ListV) else EMPTY
-                part |= cell or self.heap.iterate(frozenset({atom}))
+                part |= cell or without_columns(self.heap.iterate(frozenset({atom})))
+            if isinstance(elt, ast.Name):
+                # `for name, email in rows`: columns named by the variables they go to.
+                raw = frozenset(a for a in part if a in values)
+                part |= self.interp.field_leak(self.frame, raw, elt.id, self.site(elt))
             self.assign(elt, frozenset(part))
+
+    def named_value(self, target: ast.expr, node: ast.expr, values: Values) -> Values:
+        """What an assignment to a plain name adds: `API_KEY = "..."`, `email = row[2]`."""
+        if not isinstance(target, ast.Name):
+            return values
+        if isinstance(node, ast.Constant) and isinstance(node.value, str):
+            if named_secret(target.id, node.value) and not leaks(values):
+                site = self.site(node)
+                return values | {self.interp.leak(self.frame, "secret", site, target.id, "text")}
+            return values
+        return self.column(target.id, node, values)
+
+
+def url_host(text: str) -> str | None:
+    """The host of a URL start such as `https://host/`, if nothing can be added to it."""
+    match = re.match(r"[A-Za-z][A-Za-z0-9+.-]*://([^/?#\s@\\]+)[/?#]", text)
+    return match.group(1) if match else None
 
 
 def _dotted(node: ast.expr) -> str:

@@ -22,4 +22,4 @@ Private context, if present: `../../briefs/agent-capability-scanner.md`. Read it
 
 ## Current milestone
 
-M3: path finding, guard classification, secrets and PII flowing into prompts or logs, SARIF output. M1 and M2 are done. Never read `evals/faults.yaml` or `evals/harness/proofs.py` to shape a rule for one app.
+M4: skill verification pass, report, benchmark against 2 existing scanners, v0.1.0. M1, M2 and M3 are done. Never read `evals/faults.yaml` or `evals/harness/proofs.py` to shape a rule for one app.

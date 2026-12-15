@@ -2,6 +2,36 @@
 
 One entry per decision that changes architecture or scope. Newest first.
 
+## 2026-12-15: A guard is judged on a path, not stored in the graph
+
+- **Decision:** the graph keeps the shape it had in M2. A scan walks each way from a model to a side effect, one calling context at a time, and judges the checks on that way. The side effect counts as limited only if every way is, for every argument that picks the target.
+- **Why:** one caller can ask a person while another does not. A guard attached to the side effect would hide the second.
+- **Alternatives:** guard nodes in the graph. A path-sensitive engine (more exact, far more code; the checks are read from the syntax and evaluated with the values the data flow already has).
+
+## 2026-12-15: Only a check whose effect is known counts
+
+- **Decision:** a check limits a path when what it lets through is known from the code: a person's answer, a fixed list, a pattern that fixes the target, one folder, an upper bound. A check that only rejects some values, or looks at the form, is listed in the finding. A check that cannot be read puts the path in `not_checked`. That includes policy packages, policy services, patterns set at run time, comparison with text the model has also read, and limits on the characters of a command.
+- **Why:** calling an unread check a guard hides a risk, and calling it missing is a guess.
+- **Alternatives:** count every condition as a guard (agents are full of checks like `"@" in address`). Report unread checks as findings.
+
+## 2026-12-15: The model has to pick the target
+
+- **Decision:** an `action` finding needs a model that picks the recipient, URL, path, command, SQL or its parameters, or the named fields of a request to a fixed address. Text sent to a fixed place is listed as limited. Without a tool, a state change also counts when the model's answer decides whether it happens. Text typed by the operator is trusted.
+- **Why:** nearly every agent writes some text somewhere. Reporting all of it would bury the paths where outside text can choose where data goes.
+- **Alternatives:** report every side effect that model output reaches.
+
+## 2026-12-15: Leaks are followed by name and shape
+
+- **Decision:** a value is secret or personal because of the name it is read under (environment variable, setting, field, query column) or the shape of text in the code. `print` is not a log. The columns of a row are followed by the names in the query, and the fields of an object made from a row by the names in its class. A key written in the code is replaced in the output.
+- **Why:** the analyzer does not see run-time values, and names are what the code gives. A report ends up in logs and tickets, so it must not carry the key it warns about.
+- **Alternatives:** flag all environment variables (most hold a region or a model name). Count `print` as a log (command line tools print on purpose).
+
+## 2026-12-15: SARIF with one rule per category
+
+- **Decision:** the SARIF output has one rule for each category, the path as a code flow, the guard class as the level, and a fingerprint that does not depend on line numbers. `not_checked` entries are tool notifications. Text shown in the output has no source lines from outside the path.
+- **Why:** code scanning tools match findings between runs by fingerprint, and what was not checked must not get lost in the conversion.
+- **Alternatives:** one rule per side effect (many rules with the same advice). Leaving `not_checked` out.
+
 ## 2026-12-14: One whole-project data flow analysis over the syntax tree
 
 - **Decision:** the analyzer evaluates every module and function with abstract values (SDK object, project function, container with its keys, literal string, untrusted data, model output) and repeats until nothing changes. It follows arguments into parameters and returns back, across modules, with one level of call-site context. A catalog of known APIs says which calls are model calls, sources, side effects or tool registrations. Standard `ast` only, no new runtime dependency.

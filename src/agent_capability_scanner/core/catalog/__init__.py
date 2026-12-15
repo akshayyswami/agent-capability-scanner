@@ -9,7 +9,7 @@ from __future__ import annotations
 import sys
 
 from agent_capability_scanner.core.catalog import builtins as _builtins
-from agent_capability_scanner.core.catalog import providers, sinks
+from agent_capability_scanner.core.catalog import people, private, providers, runners, sinks, tables
 from agent_capability_scanner.core.catalog.base import (
     CallCtx,
     dict_lookup,
@@ -17,12 +17,22 @@ from agent_capability_scanner.core.catalog.base import (
     method,
     put_entry,
 )
+from agent_capability_scanner.core.catalog.private import (
+    ext_item,
+    fill_settings,
+    keeps_text,
+    settings_field,
+    take_out,
+)
 from agent_capability_scanner.core.catalog.providers import chain
 from agent_capability_scanner.core.catalog.sinks import FILE_READ, PATH
+from agent_capability_scanner.core.catalog.sql import ONE_ROW, ONE_VALUE, waiting
 from agent_capability_scanner.core.values import CONTENTS, Atom, Ext, Inst, Site, Values, strings
 
 __all__ = [
     "CONTENTS",
+    "ONE_ROW",
+    "ONE_VALUE",
     "PATH",
     "CallCtx",
     "annotation_instance",
@@ -33,17 +43,28 @@ __all__ = [
     "decorate",
     "dict_lookup",
     "ext_attribute",
+    "ext_item",
     "fallback_method",
+    "fill_settings",
     "inst_attribute",
+    "is_class_method",
     "is_described",
+    "is_model_method",
+    "keeps_text",
     "merge_dicts",
     "put_entry",
+    "settings_field",
+    "take_out",
     "unsupported",
+    "waiting",
 ]
 
-EXT = {**_builtins.EXT, **sinks.EXT, **providers.EXT}
-INST = {**_builtins.INST, **sinks.INST, **providers.INST}
+_TABLES = (_builtins, sinks, providers, private, people, runners, tables)
+EXT = {path: handler for table in _TABLES for path, handler in table.EXT.items()}
+INST = {kind: handler for table in _TABLES for kind, handler in table.INST.items()}
 call_method = _builtins.call_method
+is_class_method = _builtins.is_class_method
+is_model_method = _builtins.is_model_method
 
 DESCRIBED = (
     {
@@ -73,6 +94,19 @@ DESCRIBED = (
         "click",
         "yaml",
         "dotenv",
+        "anyio",
+        "decouple",
+        "keyring",
+        "structlog",
+        "loguru",
+        "rich",
+        "questionary",
+        "streamlit",
+        "jinja2",
+        "werkzeug",
+        "aiosmtplib",
+        "pandas",
+        "pydantic_settings",
     }
     | providers.CHAT_PACKAGES
     | set(sys.stdlib_module_names)
@@ -147,6 +181,8 @@ def call_inst(inst: Inst, ctx: CallCtx) -> Values | None:
     handler = INST.get(inst.kind)
     if handler is None and inst.kind.startswith("boto3.client:"):
         handler = providers.boto3_client_method
+    if handler is None and inst.kind.startswith(sinks.RESOURCE):
+        handler = sinks.boto3_resource_method
     if handler is None:
         handler = sinks.inst_prefix_handler(inst.kind)
     if handler is not None:
@@ -211,6 +247,9 @@ def fallback_method(attr: str, dotted: str, ctx: CallCtx) -> Values | None:
     """A method called on something the analysis could not trace."""
     if attr == "bind_tools":
         return providers.bind_tools(ctx, frozenset())
+    logged = private.untraced_log(dotted, ctx)
+    if logged is not None:
+        return logged
     if dotted.endswith(MODEL_SUFFIXES):
         ctx.not_checked("this looks like a model call, but the client could not be traced")
         return frozenset()
@@ -235,6 +274,9 @@ def annotation_instance(path: str, site: Site) -> Atom | None:
         "requests.Session": sinks.HTTP,
         "smtplib.SMTP": "smtp",
         "mcp.ClientSession": "mcp.client",
+        "logging.Logger": private.LOGGER,
     }
+    if path.split(".")[0] in ("mcp", "fastmcp") and path.endswith(".Context"):
+        return Inst(people.MCP_CONTEXT, site)
     kind = known.get(path)
     return Inst(kind, site) if kind else None

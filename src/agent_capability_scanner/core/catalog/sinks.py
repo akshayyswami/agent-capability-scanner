@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import re
 
 from agent_capability_scanner.core.catalog.base import (
     MISSING,
@@ -10,16 +11,29 @@ from agent_capability_scanner.core.catalog.base import (
     ExtHandler,
     InstHandler,
     method,
+    new_list,
     register,
+)
+from agent_capability_scanner.core.catalog.private import cloud_secret
+from agent_capability_scanner.core.catalog.sql import (
+    FETCH,
+    ONE_ROW,
+    column_marks,
+    fetched,
+    stored_apart,
 )
 from agent_capability_scanner.core.values import (
     CONTENTS,
     EMPTY,
     Atom,
+    Cls,
     Inst,
+    Obj,
     Site,
+    Taint,
     Values,
     strings,
+    unmarked,
 )
 
 EXT: dict[str, ExtHandler] = {}
@@ -29,6 +43,8 @@ PATH = "pathlib.Path"
 FILE_READ = "file.read"
 FILE_WRITE = "file.write"
 DB = "db.connection"
+DB_READ_ONLY = "db.read-only"
+DB_TYPED = "db.typed"
 HTTP = "http.client"
 
 # Files ----------------------------------------------------------------------------------
@@ -55,6 +71,11 @@ def _open(ctx: CallCtx) -> Values:
 @register(EXT, PATH, "pathlib.PurePath", "pathlib.PosixPath", "pathlib.WindowsPath")
 def _path(ctx: CallCtx) -> Values:
     return frozenset({ctx.new(PATH, ctx.everything())})
+
+
+@register(EXT, "pathlib.Path.home", "pathlib.Path.cwd")
+def _known_folder(ctx: CallCtx) -> Values:
+    return frozenset({ctx.new(PATH)})
 
 
 PATH_RETURNING = {
@@ -259,7 +280,48 @@ READ_VERBS = {"SELECT", "PRAGMA", "EXPLAIN", "SHOW", "DESCRIBE"}
     "duckdb.connect",
 )
 def _connect(ctx: CallCtx) -> Values:
-    return frozenset({ctx.new(DB)})
+    return _typed(ctx) or frozenset({ctx.new(DB_READ_ONLY if _read_only(ctx) else DB)})
+
+
+@register(EXT, "psycopg.rows.class_row")
+def _class_row(ctx: CallCtx) -> Values:
+    return frozenset(a for a in ctx.arg(0, "cls") if isinstance(a, Cls))
+
+
+def _typed(ctx: CallCtx) -> Values:
+    """`row_factory=class_row(Order)`: rows come back as objects of a project class."""
+    classes = frozenset(a for a in ctx.args.kw.get("row_factory", EMPTY) if isinstance(a, Cls))
+    if not classes:
+        return EMPTY
+    ctx.interp.heap_add(ctx.site, "class", classes)
+    return frozenset({Inst(DB_TYPED, ctx.site)})
+
+
+def _typed_method(inst: Inst, ctx: CallCtx) -> Values | None:
+    interp, name = ctx.interp, method(inst)
+    if name == "cursor":
+        return _typed(ctx) or frozenset({Inst(DB_TYPED, inst.site)})
+    if name in FETCH:
+        rows = interp.heap.get(inst.site, CONTENTS)
+        return rows if name in ONE_ROW else new_list(interp, ctx.site, rows)
+    if name not in EXECUTE:
+        return None
+    found = execute(Site(ctx.site.file, ctx.site.line, ctx.site.col, "untyped"), name, ctx)
+    data = interp.deep(found) | frozenset(a for a in found if isinstance(a, Taint))
+    for atom in sorted(interp.heap.get(inst.site, "class"), key=repr):
+        if isinstance(atom, Cls):
+            rows = interp.read_as(ctx.frame, data, atom.qual, ctx.site)
+            interp.heap_add(inst.site, CONTENTS, frozenset(a for a in rows if isinstance(a, Obj)))
+    return frozenset({Inst(DB_TYPED, inst.site)})
+
+
+def _read_only(ctx: CallCtx) -> bool:
+    """`sqlite3.connect("file:...?mode=ro", uri=True)` refuses to write."""
+    first = ctx.node.args[0] if ctx.node is not None and ctx.node.args else None
+    if first is None or ctx.keyword("uri") is not True:
+        return False
+    texts = [n.value for n in ast.walk(first) if isinstance(n, ast.Constant)]
+    return any(isinstance(t, str) and re.search(r"[?&]mode=ro\b", t) for t in texts)
 
 
 EXECUTE = ("execute", "executemany", "executescript")
@@ -268,10 +330,27 @@ EXECUTE = ("execute", "executemany", "executescript")
 def _db_method(inst: Inst, ctx: CallCtx) -> Values | None:
     name = method(inst)
     if name == "cursor":
-        return frozenset({Inst(DB, inst.site)})
+        return _typed(ctx) or frozenset({Inst(DB, inst.site)})
+    if name in FETCH:
+        return ctx.deep(frozenset({Inst(DB, inst.site)})) | fetched(ctx, inst.site, name)
     if name not in EXECUTE:
         return None
     return execute(inst.site, name, ctx)
+
+
+def _read_only_method(inst: Inst, ctx: CallCtx) -> Values | None:
+    name = method(inst)
+    if name == "cursor":
+        return frozenset({Inst(DB_READ_ONLY, inst.site)})
+    if name in FETCH:
+        return ctx.deep(frozenset({Inst(DB_READ_ONLY, inst.site)})) | fetched(ctx, inst.site, name)
+    if name not in EXECUTE:
+        return None
+    rows = frozenset({ctx.source("database", f"db.{name}")})
+    ctx.interp.heap_add(inst.site, CONTENTS, rows)
+    return frozenset({ctx.new(DB_READ_ONLY, rows)}) | column_marks(
+        ctx, ctx.arg(0, "sql"), inst.site
+    )
 
 
 def untraced_execute(name: str, ctx: CallCtx) -> Values | None:
@@ -292,7 +371,7 @@ def _verbs(ctx: CallCtx) -> tuple[set[str], bool]:
     sql = ctx.arg(0, "sql") | ctx.arg(0, "query")
     texts = strings(sql)
     prefix = _formatted_prefix(ctx)
-    built = len(texts) < len(sql) and prefix is None
+    built = len(texts) < len(unmarked(sql)) and prefix is None
     if prefix is not None:
         texts.append(prefix)
     return {verb for verb in map(_verb, texts) if verb}, built
@@ -323,12 +402,15 @@ def execute(site: Site, name: str, ctx: CallCtx) -> Values:
     api = f"db.{name}"
     if writes or unknown:
         detail: dict[str, str | bool] = {"statement": ",".join(writes) if writes else "unknown"}
-        arguments = {"sql": sql, "parameters": ctx.arg(1, "parameters") | ctx.arg(1, "params")}
+        parameters = ctx.arg(1, "parameters") | ctx.arg(1, "params")
+        if writes == ["UPDATE"] and not unknown and name == "execute":
+            parameters = stored_apart(ctx, sql, parameters)
+        arguments = {"sql": sql, "parameters": parameters}
         ctx.effect("database-write", api, arguments, detail)
     if verbs & READ_VERBS or unknown:
         rows = frozenset({ctx.source("database", api)})
         ctx.interp.heap_add(site, CONTENTS, rows)
-        return frozenset({ctx.new(DB, rows)})
+        return frozenset({ctx.new(DB, rows)}) | column_marks(ctx, sql, site)
     return frozenset({Inst(DB, site)})
 
 
@@ -338,6 +420,8 @@ def _verb(text: str) -> str:
 
 
 INST[DB] = _db_method
+INST[DB_READ_ONLY] = _read_only_method
+INST[DB_TYPED] = _typed_method
 
 # Mail -----------------------------------------------------------------------------------
 
@@ -345,6 +429,18 @@ INST[DB] = _db_method
 @register(EXT, "smtplib.SMTP", "smtplib.SMTP_SSL", "smtplib.LMTP")
 def _smtp(ctx: CallCtx) -> Values:
     return frozenset({ctx.new("smtp", ctx.everything())})
+
+
+@register(EXT, "aiosmtplib.SMTP")
+def _async_smtp(ctx: CallCtx) -> Values:
+    return frozenset({ctx.new("smtp")})
+
+
+@register(EXT, "aiosmtplib.send")
+def _async_send(ctx: CallCtx) -> Values:
+    names = {"msg": (0, "message"), "from_addr": (99, "sender"), "to_addrs": (99, "recipients")}
+    ctx.effect("email", "aiosmtplib.send", ctx.present(names))
+    return EMPTY
 
 
 def _smtp_method(inst: Inst, ctx: CallCtx) -> Values | None:
@@ -557,10 +653,44 @@ CLOUD_READS = {
 }
 
 
+# Calls that change nothing.
+CLOUD_LOOKS = (
+    "get",
+    "list",
+    "describe",
+    "head",
+    "query",
+    "scan",
+    "select",
+    "search",
+    "batch_get",
+    "lookup",
+    "generate_",
+    "download",
+    "can_paginate",
+    "paginate",
+    "wait",
+    "load",
+    "reload",
+    "close",
+)
+
+
+def _unknown_cloud_call(service: str, name: str, ctx: CallCtx, given: Values) -> None:
+    """AWS has thousands of calls. One this table cannot place is said to be unchecked."""
+    looks = not name or name.startswith(CLOUD_LOOKS)
+    if not looks and any(t.kind == "model" for t in ctx.interp.deep(given)):
+        ctx.not_checked(f"what boto3 {service}.{name} does is not known here")
+
+
 def boto3_method(service: str, name: str, ctx: CallCtx) -> Values | None:
+    secret = cloud_secret(service, name, ctx)
+    if secret is not None:
+        return secret
     if (service, name) in CLOUD_READS:
         return frozenset({ctx.source("cloud", f"boto3.{service}.{name}")})
     if not name.startswith(CLOUD_WRITES):
+        _unknown_cloud_call(service, name, ctx, ctx.args.all())
         return None
     kind = "cloud-write"
     if service in ("ses", "sesv2") and name.startswith("send_"):
@@ -573,6 +703,54 @@ def boto3_method(service: str, name: str, ctx: CallCtx) -> Values | None:
     ctx.effect(kind, f"boto3.{service}.{name}", ctx.keywords(), detail)
     # The reply to a write is metadata (an id, a version), not outside content.
     return EMPTY
+
+
+# `boto3.resource("s3").Object(bucket, key).put(...)`: the object names what is changed.
+RESOURCE = "boto3.resource:"
+RESOURCE_WRITES = tuple(prefix.rstrip("_") for prefix in CLOUD_WRITES)
+RESOURCE_READS = frozenset(
+    {"get", "get_item", "batch_get_item", "query", "scan", "receive_messages", "all", "filter"}
+)
+# Positional arguments that are only content.
+UPLOADED = {"upload_fileobj": "Body"}
+
+
+@register(EXT, "boto3.resource", "boto3.session.Session.resource", "boto3.Session.resource")
+def boto3_resource(ctx: CallCtx) -> Values:
+    services = ctx.strings(0, "service_name") or ["?"]
+    return frozenset({Inst(f"{RESOURCE}{service}", ctx.site) for service in services})
+
+
+def boto3_resource_method(inst: Inst, ctx: CallCtx) -> Values | None:
+    service, name = inst.kind.removeprefix(RESOURCE), method(inst)
+    heap = ctx.interp.heap
+    identity = {
+        entry: frozenset(values)
+        for entry, values in heap.entries(inst.site).items()
+        if entry.startswith("of:")
+    }
+    if name[:1].isupper() or name in ("get_queue_by_name", "batch_writer"):
+        for entry, values in identity.items():
+            ctx.interp.heap_add(ctx.site, entry, values)
+        ctx.interp.heap_add(ctx.site, f"of:{name}", ctx.args.all())
+        return frozenset({Inst(inst.kind, ctx.site)})
+    api = f"boto3.{service}.{inst.member}"
+    if name in RESOURCE_READS:
+        return frozenset({ctx.source("cloud", api)})
+    if not name.startswith(RESOURCE_WRITES):
+        _unknown_cloud_call(service, name, ctx, ctx.args.all().union(*identity.values()))
+        return None
+    arguments = {entry.removeprefix("of:"): values for entry, values in identity.items()}
+    arguments |= ctx.keywords()
+    for index, values in enumerate(ctx.args.pos):
+        label = UPLOADED.get(name) if index == 0 else None
+        arguments[label or f"argument {index + 1}"] = values
+    kind = "message" if service in ("sns", "sqs") and name.startswith(MESSAGING) else "cloud-write"
+    ctx.effect(kind, api, arguments, {"service": service, "operation": name})
+    return EMPTY
+
+
+MESSAGING = ("publish", "send")
 
 
 # Other sources --------------------------------------------------------------------------

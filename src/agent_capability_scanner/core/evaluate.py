@@ -11,10 +11,12 @@ from __future__ import annotations
 import ast
 
 from agent_capability_scanner.core import catalog
+from agent_capability_scanner.core.conditions import is_exit
 from agent_capability_scanner.core.expressions import Expressions
 from agent_capability_scanner.core.interpreter import Args
 from agent_capability_scanner.core.values import (
     ELEMENTS,
+    EMPTY,
     Atom,
     Cls,
     Ext,
@@ -39,10 +41,14 @@ class Walker(Expressions):
         info = self.frame.info
         assert info is not None  # noqa: S101 - run_function is only called for functions
         key = self.frame.key
-        for name, values in self.interp.params[key].items():
-            self.store(name, frozenset(values))
-        for name, values in self.interp.defaults.get(info.qual, {}).items():
-            self.store(name, frozenset(values))
+        classes = self.parameter_classes()
+        for name, given in self.interp.params[key].items():
+            values: Values = frozenset(given)
+            for cls, place in classes.get(name, ()):
+                values = self.interp.read_as(self.frame, values, cls, place)
+            self.store(name, values)
+        for name, default in self.interp.defaults.get(info.qual, {}).items():
+            self.store(name, frozenset(default))
         self.annotate_parameters()
         returns = self.interp.returns[key]
         if info.is_generator:
@@ -52,6 +58,24 @@ class Walker(Expressions):
             self.interp.add_to(returns, self.ev(info.node.body))
         else:
             self.exec_block(info.node.body)
+
+    def parameter_classes(self) -> dict[str, list[tuple[str, Site]]]:
+        """Parameters that take an object of a project class: `request: Request | None`."""
+        info = self.frame.info
+        if info is None or isinstance(info.node, ast.Lambda):
+            return {}
+        spec = info.node.args
+        found = {}
+        for arg in [*spec.posonlyargs, *spec.args, *spec.kwonlyargs]:
+            classes = {
+                atom.qual
+                for node in _one_of(arg.annotation)
+                for atom in self.ev(node)
+                if isinstance(atom, Cls)
+            }
+            if classes:
+                found[arg.arg] = [(qual, self.site(arg, "data")) for qual in sorted(classes)]
+        return found
 
     def annotate_parameters(self) -> None:
         """A parameter typed as a known client is that client, even if nobody passes one."""
@@ -73,7 +97,9 @@ class Walker(Expressions):
                         if made is not None:
                             found.add(made)
                     elif isinstance(atom, Cls):
-                        found.add(Obj(atom.qual, site))
+                        given = Obj(atom.qual, site)
+                        catalog.fill_settings(self.interp, self.frame, given)
+                        found.add(given)
             if found:
                 self.store(arg.arg, frozenset(found))
 
@@ -98,10 +124,11 @@ class Walker(Expressions):
         elif isinstance(stmt, ast.Assign):
             values = self.ev(stmt.value)
             for target in stmt.targets:
-                self.assign(target, values)
+                self.assign(target, self.named_value(target, stmt.value, values))
         elif isinstance(stmt, ast.AnnAssign):
             if stmt.value is not None:
-                self.assign(stmt.target, self.ev(stmt.value))
+                values = self.ev(stmt.value)
+                self.assign(stmt.target, self.named_value(stmt.target, stmt.value, values))
         elif isinstance(stmt, ast.AugAssign):
             self.aug_assign(stmt)
         elif isinstance(stmt, ast.Return):
@@ -111,7 +138,7 @@ class Walker(Expressions):
             return self.exec_if(stmt)
         elif isinstance(stmt, ast.For | ast.AsyncFor):
             source = self.ev(stmt.iter)
-            self.assign(stmt.target, self.heap.iterate(source))
+            self.assign(stmt.target, self.items(source))
             self.under(self.deep(source), [stmt.body, stmt.orelse])
         elif isinstance(stmt, ast.While):
             self.under(self.deep(self.ev(stmt.test)), [stmt.body, stmt.orelse])
@@ -152,12 +179,17 @@ class Walker(Expressions):
     def exec_if(self, stmt: ast.If) -> Values:
         test = self.deep(self.ev(stmt.test))
         self.frame.control.append(test)
-        self.frame.guards.append(self.guards_of(stmt.test))
-        self.exec_block(stmt.body)
-        self.frame.guards.pop()
+        self.branch(self.guards_of(stmt.test), stmt.body)
         self.exec_block(stmt.orelse)
         self.frame.control.pop()
         return test
+
+    def branch(self, guards: list[tuple[str, str]], body: list[ast.stmt]) -> None:
+        """Code that runs for the tools named in `guards`."""
+        self.interp.record.handled.update(guards)
+        self.frame.guards.append(guards)
+        self.exec_block(body)
+        self.frame.guards.pop()
 
     def guards_of(self, test: ast.expr) -> list[tuple[str, str]]:
         """A comparison of model output with a literal names the tool this branch runs."""
@@ -195,9 +227,7 @@ class Walker(Expressions):
                 if isinstance(node, ast.MatchAs | ast.MatchStar) and node.name:
                     self.store(node.name, subject | self.heap.iterate(subject))
             self.ev(case.guard)
-            self.frame.guards.append([(ctx, name) for ctx in sorted(contexts) for name in names])
-            self.exec_block(case.body)
-            self.frame.guards.pop()
+            self.branch([(ctx, name) for ctx in sorted(contexts) for name in names], case.body)
         self.frame.control.pop()
 
     def aug_assign(self, stmt: ast.AugAssign) -> None:
@@ -217,6 +247,10 @@ class Walker(Expressions):
                 if methods:
                     found |= self.interp.call(self.frame, methods, Args(), None, atom.site)
                     continue
+            if isinstance(atom, ListV) and atom.site.tag == "yield":
+                # `@contextmanager`: the block gets what the function yields.
+                found |= self.heap.iterate(frozenset({atom}))
+                continue
             found.add(atom)
         return frozenset(found)
 
@@ -233,21 +267,34 @@ class Walker(Expressions):
 
     def decorate(self, decorator: ast.expr, target: Values, stmt: ast.stmt) -> Values:
         found = self.ev(decorator)
+        place = self.site(decorator)
         if not found:
-            return target
+            return self.undecorated(place, target)
         result: set[Atom] = set()
         args = Args(pos=(target,))
         for atom in sorted(found, key=repr):
             if isinstance(atom, Func):
-                made = self.interp.call_function(self.frame, atom, args, self.site(decorator))
-                result |= made or target
+                made = self.interp.call_function(self.frame, atom, args, place)
+                result |= made or self.undecorated(place, target)
             elif isinstance(atom, Ext | Inst):
                 ctx = catalog.CallCtx(self.interp, self.frame, None, self.site(stmt), args)
                 handled = catalog.decorate(atom, target, ctx)
                 result |= target if handled is None else handled
             else:
                 result |= target
+        if result:
+            self.interp.unknown_wrappers.discard(place)
         return frozenset(result)
+
+    def undecorated(self, place: Site, target: Values) -> Values:
+        """The bare function, once it is certain that the decorator's result is not known.
+
+        Values only grow, so returning it earlier would keep a way around the wrapper.
+        """
+        if place in self.interp.kept_as_written:
+            return target
+        self.interp.unknown_wrappers.add(place)
+        return EMPTY
 
     def define_class(self, stmt: ast.ClassDef) -> None:
         qual = self.project.quals[id(stmt)]
@@ -333,7 +380,7 @@ def _exits(body: list[ast.stmt]) -> bool:
     if not body:
         return False
     last = body[-1]
-    if isinstance(last, ast.Return | ast.Raise | ast.Continue | ast.Break):
+    if isinstance(last, ast.Return | ast.Raise | ast.Continue | ast.Break) or is_exit(last):
         return True
     if isinstance(last, ast.If):
         return _exits(last.body) and _exits(last.orelse)
@@ -352,6 +399,25 @@ def _str(node: ast.expr) -> str:
 def _literal_patterns(pattern: ast.pattern) -> list[str]:
     if isinstance(pattern, ast.MatchValue) and _is_str(pattern.value):
         return [_str(pattern.value)]
-    if isinstance(pattern, ast.MatchOr):
+    if isinstance(pattern, ast.MatchOr | ast.MatchSequence):
+        # A sequence such as `case "run_sql", {"sql": statement}` names the tool in one place.
         return [name for sub in pattern.patterns for name in _literal_patterns(sub)]
+    return []
+
+
+def _one_of(annotation: ast.expr | None) -> list[ast.expr]:
+    """The types a value may have itself, not the ones inside a list: `A | None` has `A`."""
+    if isinstance(annotation, ast.Name | ast.Attribute):
+        return [annotation]
+    if isinstance(annotation, ast.BinOp) and isinstance(annotation.op, ast.BitOr):
+        return _one_of(annotation.left) + _one_of(annotation.right)
+    if isinstance(annotation, ast.Subscript):
+        name = annotation.value
+        label = name.attr if isinstance(name, ast.Attribute) else getattr(name, "id", "")
+        inner = annotation.slice
+        items = inner.elts if isinstance(inner, ast.Tuple) else [inner]
+        if label == "Annotated":
+            return _one_of(items[0])
+        if label in ("Optional", "Union"):
+            return [found for item in items for found in _one_of(item)]
     return []

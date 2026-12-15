@@ -51,6 +51,16 @@ def read_project(root: Path) -> ProjectFiles:
     return found
 
 
+def prefix_of(path: Path, base: Path) -> str:
+    """The scanned folder relative to `base`, or nothing when it is somewhere else."""
+    folder, base = path.resolve(), base.resolve()
+    if folder.is_file():
+        folder = folder.parent
+    if folder == base or not folder.is_relative_to(base):
+        return ""
+    return folder.relative_to(base).as_posix()
+
+
 def _read(path: Path, relative: str, found: ProjectFiles) -> None:
     try:
         if path.stat().st_size > MAX_FILE_BYTES:

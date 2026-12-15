@@ -5,21 +5,23 @@
 [![CI](https://github.com/akshayyswami/agent-capability-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/akshayyswami/agent-capability-scanner/actions/workflows/ci.yml)
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
 
-An AI agent security scanner for teams building LLM apps in Python: it is being built to report which tools a prompt injection can drive, and where keys or internal addresses reach a model or a log.
+An AI agent security scanner for teams building LLM apps in Python: it reports which side effects a prompt injection can trigger, whether a check in the code stops it, and where keys, personal data or internal addresses reach a prompt or a log.
 
 > Status: pre-alpha. Not ready for use yet.
 
 ## The number
 
-Precision and recall are not measured yet: the analyzer builds a capability graph but does not report findings yet. What exists is the graph and the test the findings will be measured on.
+On a labeled set of small agent apps, the scanner has precision <!-- eval:scanner.precision:.2f -->1.00<!-- /eval --> and recall <!-- eval:scanner.recall:.2f -->1.00<!-- /eval -->.
 
-- <!-- eval:faulty_apps -->10<!-- /eval --> small agent apps with a planted fault and <!-- eval:clean_apps -->10<!-- /eval --> twins without it, on the OpenAI SDK, the Anthropic SDK, Bedrock, LangGraph and an MCP server.
-- <!-- eval:labels -->14<!-- /eval --> labels. Every one is shown by running the app, not only asserted.
-- The model in those runs is a stand-in that obeys any instruction it reads. It shows what the code allows, not how often a real model would comply.
+Read that as a regression check, not as accuracy on your code: the rules were written with these apps in view. On small programs by an author who had not seen the rules, the first run missed faults and flagged safe code, so expect both on yours. Those programs are not part of this repo, and there is no figure for them here. A comparison with other scanners on the same apps is not done yet.
+
+- <!-- eval:faulty_apps -->10<!-- /eval --> apps with a planted fault and <!-- eval:clean_apps -->10<!-- /eval --> twins without it, on the OpenAI SDK, the Anthropic SDK, Bedrock, LangGraph and an MCP server.
+- <!-- eval:labels -->14<!-- /eval --> labels: <!-- eval:scanner.true_positives -->14<!-- /eval --> found, <!-- eval:scanner.false_negatives -->0<!-- /eval --> missed, <!-- eval:scanner.false_positives -->0<!-- /eval --> false findings on any app. The guard class is right for <!-- eval:scanner.guard_class_right -->14<!-- /eval --> of them and the function for <!-- eval:scanner.function_right -->14<!-- /eval -->.
+- Every label is shown by running the app, not only asserted. The model in those runs is a stand-in that obeys any instruction it reads. It shows what the code allows, not how often a real model would comply.
 
 Reproduce: `make evals`
 
-CI re-runs every app on each push and fails if a label stops holding or a figure here differs.
+CI re-runs the apps and the scanner on each push. It fails if a label stops holding, if the scanner misses a fault or flags a clean twin, or if a figure here differs.
 
 ## Demo
 
@@ -60,27 +62,47 @@ flowchart LR
     context -->|drives| effect
 ```
 
-The analyzer reads every `.py` file in a project with Python's `ast` module. It does not run or import the project.
+The analyzer reads every `.py` file in a project with Python's `ast` module. It does not run or import the project, and it calls no model.
 
-It evaluates each function with abstract values: an SDK client, a project function or class, a list or dict and what it holds, a literal string, data from an untrusted source, or model output. Arguments flow into parameters and return values flow back, across modules, methods, closures and `**kwargs`, with one level of call-site context so a helper shared by two callers keeps their data apart. It repeats until nothing changes.
+1. **Graph.** It evaluates each function with abstract values: an SDK client, a project function, a list or dict and what it holds, a literal string, data from an untrusted source, or model output and which argument it came from. Values flow through parameters and return values, across modules, methods, closures and `**kwargs`, until nothing changes. A table of known APIs says which calls are model calls, untrusted sources, side effects, log calls or questions to a person.
+2. **Paths.** From each side effect it walks back through the callers to the model whose output gets there, and from that model back to the outside text it reads. A path counts only if the model picks the target: the recipient, the URL, the file, the command, the SQL or its parameters. Text sent to an address fixed in the code does not. Outside a tool, a state change also counts when the code makes it because of what the model answered.
+3. **Guards.** On every call along the path it reads the conditions that must hold, and asks what each one lets through. A path is limited by code only if every way to the side effect is, for every target argument.
+4. **Leaks.** Keys, personal data, internal host names and IP addresses are followed from where they are read to prompts, tool results and logs. Taking the value out with `replace` or `re.sub` counts.
 
-A table of known APIs says which calls are model calls (OpenAI, Anthropic, Bedrock, LangChain and LangGraph, MCP servers), which return untrusted content, which have side effects, and which register tools. A tool is linked to its code by a branch on the tool name, a dispatch table, a framework registration, or a function of the same name called with model output.
+Each risky path gets one of these:
 
-For each side effect, the graph lists the arguments whose value comes from model output, so a command picked from a fixed table differs from one built from the model's text. What it cannot follow goes in `not_checked` with a file and line.
+| Class | Meaning | Where it goes |
+|---|---|---|
+| `unguarded` | Nothing limits the target, or only checks that do not, such as `"@" in address` or a denylist. Those are listed under `checks_seen`. | `findings` |
+| `prompt-only` | The same, but a sentence in the prompt or the tool description restricts the action. It is quoted. | `findings` |
+| limited by code | A person answers first, or the target has to be in a list, match a fixed form, or stay in one folder. | `guarded` |
+| not known | There is a check that cannot be read, such as a call into a policy package or a request to a policy service. | `not_checked` |
 
-`agent-capability-scanner graph PATH` prints the graph as JSON.
+Every finding has the file and line of each step from the outside text to the side effect.
+
+```
+agent-capability-scanner scan PATH                              # findings as JSON
+agent-capability-scanner scan PATH --format sarif -o out.sarif  # for code scanning tools
+agent-capability-scanner graph PATH                             # the capability graph as JSON
+```
+
+`scan` exits with 1 when there are findings (`--exit-zero` turns that off) and with 2 when there was no Python file to read. What was not checked does not change the exit code. It is in the output, also in SARIF, and the count is printed.
 
 ## Limits
 
-- It does not report findings yet. It prints the capability graph; risky paths, guard checks and SARIF output are the next milestone.
-- Keys, internal hostnames and personal data flowing into prompts or logs are not traced yet.
-- Python only, and only the SDKs named above. A project that uses another agent framework or model SDK gets a `not_checked` entry for it, not a graph of that part.
-- A variable keeps every value it was ever given, and branch conditions are not evaluated, so the graph can show a flow that cannot happen at run time.
+- Python only, and only the SDKs named above. A project that uses another agent framework or model SDK gets a `not_checked` entry for it, not findings on that part.
+- It cannot tell whether a check is wise. A list that contains the wrong address, or a person who approves without reading, still counts as a limit.
+- A number kept below a limit counts as limited, whatever the limit is. The argument next to it has to be limited too.
+- Text typed by the person who runs the agent is trusted. In a web app, what visitors send is not.
+- A variable keeps every value it was ever given. Guards are read in order, the values are not, so a finding can name a flow that cannot happen at run time.
+- A check on the characters of a shell command is reported as not checked: it stops shell injection, but the model may still pick the target.
 - Names chosen at run time (`getattr` with a computed name, `globals()`, `importlib`) and code passed to `exec` are not followed. They are listed in `not_checked`.
-- The apps are small and written by one person. Good results on them would not show good results on a large codebase.
+- Secrets and personal data are recognized by the name of the variable, setting, field or column in the text of a query, and by the shape of text written in the code. A key in a field called `value` is missed, and so is what `SELECT *` returns. `print` does not count as a log.
+- A request to a fixed address is judged by the named fields the model fills in. When the model picks the address, only the address is judged.
+- The analysis knows common libraries by name. A side effect, a source or a check in a library it does not know is listed in `not_checked` when a tool reaches it, and is missed when the code gives no sign of it.
+- Large projects can be slow: some take many minutes.
+- The sample apps are small and written by one person. Good results on them do not show good results on a large codebase.
 - The stand-in calls one tool per conversation, so the runs do not test what repeated calls could do.
-- Some twins differ in obvious ways, such as `shell=True` or a confirmation prompt. A scanner that only matches such strings can score better than chance.
-- Leak labels cover only values the code itself treats as private. Personal data inside free text is not counted.
 
 ## License
 

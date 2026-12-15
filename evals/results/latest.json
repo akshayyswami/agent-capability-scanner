@@ -3,5 +3,15 @@
   "clean_apps": 10,
   "faulty_apps": 10,
   "labels": 14,
-  "problems": 0
+  "problems": 0,
+  "scanner": {
+    "false_negatives": 0,
+    "false_positives": 0,
+    "function_right": 14,
+    "guard_class_right": 14,
+    "places_not_checked": 0,
+    "precision": 1.0,
+    "recall": 1.0,
+    "true_positives": 14
+  }
 }

@@ -7,7 +7,7 @@ bounded by the size of the project and the analysis always ends.
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Literal
 
 
@@ -104,12 +104,32 @@ class Meth:
     name: str
 
 
+# Values that must not reach a prompt or a log, by category.
+LEAK_KINDS = frozenset({"secret", "pii", "hostname", "ip"})
+# Start of the node id of a mark on text written in the code (a key, a rule in a prompt).
+WRITTEN = "text:"
+
+
 @dataclass(frozen=True, slots=True)
 class Taint:
-    """Data from an untrusted source, or output of a model. `node` is the graph node id."""
+    """A mark that travels with data.
 
-    kind: Literal["source", "model"]
+    - `source`: read from outside the code. `model`: written by a model. `node` is the graph
+      node id.
+    - `secret`, `pii`, `hostname`, `ip`: a value that should stay out of prompts and logs.
+    - `rule`: text that restricts what a model may do, such as "never send mail".
+    - `outside`: returned by a package the catalog does not describe.
+
+    For model output, `part` says which field or argument the value came from: `.name` is an
+    attribute, `[name]` a key, and a bare `name` a parameter of a tool. `bound` says what the
+    code has fixed about it: the `host` of a URL, or the `folder` a file name stays in. On a
+    leak value it says that the value is one column of a `row`, or of each of some `rows`.
+    """
+
+    kind: Literal["source", "model", "secret", "pii", "hostname", "ip", "rule", "outside"]
     node: str
+    part: str = ""
+    bound: str = ""
 
 
 Atom = Ext | Inst | Func | Cls | Obj | DictV | ListV | Str | Mod | Meth | Taint
@@ -134,7 +154,60 @@ def strings(values: Values) -> list[str]:
     return sorted(atom.value for atom in values if isinstance(atom, Str))
 
 
+def unmarked(values: Values) -> Values:
+    """Drop the marks that text written in the code carries next to its own value."""
+    return frozenset(a for a in values if not (isinstance(a, Taint) and a.node.startswith(WRITTEN)))
+
+
+def constants(values: Values) -> list[str]:
+    """The strings the value can be, or nothing when it can also be something else.
+
+    Marks on text written in the code do not count as something else.
+    """
+    plain = unmarked(values)
+    names = [atom.value for atom in plain if isinstance(atom, Str)]
+    return sorted(names) if names and len(names) == len(plain) else []
+
+
+def leaks(values: Values) -> Values:
+    return frozenset(a for a in values if isinstance(a, Taint) and a.kind in LEAK_KINDS)
+
+
+def without_leaks(values: Values) -> Values:
+    return values - leaks(values)
+
+
 def model_taints(values: Values) -> frozenset[str]:
     return frozenset(
         atom.node for atom in values if isinstance(atom, Taint) and atom.kind == "model"
+    )
+
+
+# What a mark on a column of a query is attached to, until one field is taken out.
+ROW = "row"
+ROWS = "rows"
+# The same for a value that an UPDATE stores in a column, not one it looks a row up by.
+STORED = "stored"
+
+
+def is_column(atom: Atom) -> bool:
+    return isinstance(atom, Taint) and atom.bound in (ROW, ROWS)
+
+
+def one_row(values: Values) -> Values:
+    """Some rows become one of them: `rows[0]`, or `for row in rows`."""
+    return frozenset(
+        replace(a, bound=ROW) if isinstance(a, Taint) and a.bound == ROWS else a for a in values
+    )
+
+
+def without_columns(values: Values) -> Values:
+    """One field of a row. Its own name says what it holds, not the other columns."""
+    return frozenset(a for a in values if not is_column(a))
+
+
+def bind_to(values: Values, bound: str) -> Values:
+    """Mark what the code does with what a model wrote: fixes its `host` or its `folder`."""
+    return frozenset(
+        replace(a, bound=bound) if isinstance(a, Taint) and a.kind == "model" else a for a in values
     )
