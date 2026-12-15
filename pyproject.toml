@@ -47,6 +47,9 @@ packages = ["src/agent_capability_scanner"]
 [tool.ruff]
 line-length = 100
 target-version = "py312"
+# The programs of the blind set are frozen. No tool may rewrite them, also not through pre-commit.
+extend-exclude = ["evals/blind/apps"]
+force-exclude = true
 
 [tool.ruff.lint]
 select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "S", "PT", "C4", "N", "PTH"]
@@ -56,6 +59,8 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "S", "PT", "C4", "N", "PT
 "evals/**" = ["S101"]
 # Sample apps with planted faults. The insecure calls are the point.
 "evals/fixtures/**" = ["S"]
+# Small copies of packages that are not installed, for the runs of the blind set.
+"evals/blind/runs/standins/**" = ["S", "UP046"]
 
 [tool.ruff.format]
 docstring-code-format = true
@@ -65,12 +70,12 @@ strict = true
 python_version = "3.12"
 files = ["src", "tests", "evals"]
 # The sample apps are inputs to the scanner, written the way app code usually is.
-exclude = ["^evals/fixtures/"]
+exclude = ["^evals/fixtures/", "^evals/blind/apps/", "^evals/blind/runs/standins/"]
 mypy_path = ["src", "evals"]
 explicit_package_bases = true
 
 [[tool.mypy.overrides]]
-module = ["boto3", "botocore.*"]
+module = ["boto3.*", "botocore.*"]
 ignore_missing_imports = true
 
 [tool.pytest.ini_options]

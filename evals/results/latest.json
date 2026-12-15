@@ -1,5 +1,16 @@
 {
   "apps_run": 20,
+  "blind": {
+    "clean": 20,
+    "date": "2026-12-15",
+    "faulty": 20,
+    "labels": 26,
+    "labels_action": 13,
+    "labels_leak": 13,
+    "programs": 40,
+    "programs_doubted": 9,
+    "scanner_commit": "16b65e2"
+  },
   "clean_apps": 10,
   "faulty_apps": 10,
   "labels": 14,

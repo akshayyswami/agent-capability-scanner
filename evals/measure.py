@@ -1,9 +1,11 @@
 """Print ONE JSON object holding every number the README quotes.
 
-Two things are measured. The labeled apps: how many there are, and whether a run of each app
-shows what its label says. And this scanner on those apps: precision, recall, and how many
-findings name the right guard class and the right function. A label that a run does not show,
-a planted fault the scanner misses, or a finding on a clean twin makes this exit non-zero.
+Three things are measured. The labeled apps: how many there are, and whether a run of each app
+shows what its label says. This scanner on those apps: precision, recall, and how many
+findings name the right guard class and the right function. And the blind set in `blind/`: the
+recorded first run of three scanners, and this scanner as it is now. A label that a run does
+not show, a planted fault the scanner misses, a finding on a clean twin, or a blind set that
+does not match its record makes this exit non-zero.
 
 Deterministic: the model is a stand-in, nothing is sent over the network.
 """
@@ -14,6 +16,7 @@ import contextlib
 import json
 import sys
 
+from blind.figures import measure_blind
 from harness.labels import Corpus, load
 from harness.proofs import APPS, PROOFS, Observation, observe
 from scan_corpus import scan_corpus
@@ -86,8 +89,9 @@ def measure() -> tuple[dict[str, object], list[str]]:
         return {}, ["app folders, labels and proofs do not list the same apps"]
     with contextlib.redirect_stdout(sys.stderr):
         seen = {app: observe(app) for app in sorted(folders)}
+        blind, not_as_recorded = measure_blind()
     scored, wrong = scanner(corpus)
-    problems = [*unproven(corpus, seen), *wrong]
+    problems = [*unproven(corpus, seen), *wrong, *not_as_recorded]
     faulty = {fault.app for fault in corpus.faults}
     figures: dict[str, object] = {
         "faulty_apps": len(faulty),
@@ -96,6 +100,7 @@ def measure() -> tuple[dict[str, object], list[str]]:
         "apps_run": len(seen),
         "problems": len(problems),
         "scanner": scored,
+        "blind": blind,
     }
     return figures, problems
 

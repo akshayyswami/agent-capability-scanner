@@ -1,4 +1,4 @@
-.PHONY: setup fmt check evals evals-check
+.PHONY: setup fmt check evals evals-check benchmark
 
 setup:
 	uv sync
@@ -28,3 +28,9 @@ evals-check:
 	rm -f "$$tmp"; \
 	if [ $$rc -ne 0 ]; then echo "evals-check: measure.py output differs from evals/results/latest.json (run make evals)"; exit $$rc; fi
 	uv run python scripts/check-readme-numbers.py
+	uv run python scripts/check-readme-numbers.py --readme evals/blind/README.md
+
+# Run the other two scanners again and compare with the recorded first run. Not part of CI: it needs
+# them installed. See evals/blind/README.md. Usage: make benchmark TOOLS=/path/to/environments
+benchmark:
+	uv run python evals/blind/benchmark.py --tools "$(TOOLS)" --compare

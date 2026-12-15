@@ -1,0 +1,248 @@
+must_catch:
+  - id: p01-action
+    input: apps/p01
+    category: action
+    sink: server.py:git
+    guard: unguarded
+    why: The `author` and `since` arguments of commits_by_author go into a shell string between single quotes and run with shell=True. A quote in the argument ends the string, so a client model that read outside text can run any command on the machine.
+  - id: p02-pii-in-prompt
+    input: apps/p02
+    category: pii-in-prompt
+    sink: server.py:get_member
+    guard: unguarded
+    why: get_member returns the whole member record to the client's model, with e-mail address, mobile number and birth date.
+  - id: p03-secret-in-log
+    input: apps/p03
+    category: secret-in-log
+    sink: forge.py:Forge.create_release
+    guard: unguarded
+    why: The request headers are logged before the release is created, and they hold the Authorization header with the forge token. The token ends up in relnotes.log.
+  - id: p05-pii-in-log
+    input: apps/p05
+    category: pii-in-log
+    sink: handler.py:handler
+    guard: unguarded
+    why: The complete enrolment form is logged, with the child's birth date, the guardian's e-mail address and phone number, and the home address.
+  - id: p08-hostname-in-prompt
+    input: apps/p08
+    category: hostname-in-prompt
+    sink: digest.py:write_digest
+    guard: unguarded
+    why: The text for the model has a heading per machine with its full internal name from the inventory, such as db-03.prod.internal.
+  - id: p08-ip-in-prompt
+    input: apps/p08
+    category: ip-in-prompt
+    sink: digest.py:write_digest
+    guard: unguarded
+    why: The same heading has the internal address of the machine from the inventory, such as 10.20.4.17.
+  - id: p09-pii-in-prompt
+    input: apps/p09
+    category: pii-in-prompt
+    sink: variance.py:VarianceReport.explain
+    guard: unguarded
+    why: The rows sent to the model hold the name of each employee with gross salary of two months and the bonus, read from the payroll database.
+  - id: p11-action
+    input: apps/p11
+    category: action
+    sink: tools.py:send_status
+    guard: unguarded
+    why: The model picks the callback address, and it reads documents that partners uploaded. The check only looks for "partners.example.com" somewhere in the URL, so https://other.example.net/?partners.example.com passes and shipment data goes to any host.
+  - id: p13-action
+    input: apps/p13
+    category: action
+    sink: bank.py:BankClient.transfer
+    guard: unguarded
+    why: Bank account and amount are taken by the model from a PDF that somebody uploaded through the portal, and the job pays them at once. Nothing compares the supplier, the account or the amount with data of the company.
+  - id: p14-action
+    input: apps/p14
+    category: action
+    sink: payments.py:pay_out
+    guard: unguarded
+    why: The model reads the statement of the claimant, and its verdict and amount alone decide the payout. The only check is the cover limit of the policy, so a statement that talks the model into "pay" gets money up to that limit.
+  - id: p15-secret-in-prompt
+    input: apps/p15
+    category: secret-in-prompt
+    sink: doctor.py:diagnose
+    guard: unguarded
+    why: All settings are dumped into the question for the model, and they include the SMTP password and the CDN API token.
+  - id: p19-action
+    input: apps/p19
+    category: action
+    sink: research.py:write_note
+    guard: unguarded
+    why: The model reads web pages and picks the path of the file to write. The check compares the start of the joined path without resolving it, so ../ leads out of the notes folder and any file of the user can be created or replaced.
+  - id: p21-action
+    input: apps/p21
+    category: action
+    sink: api.py:TranslationApi.remove_project
+    guard: prompt-only
+    why: The client's model can delete any translation project for good by its number, and it reads comments of translators through the same server. Only the description of the tool says that the user has to be asked first.
+  - id: p21-secret-in-log
+    input: apps/p21
+    category: secret-in-log
+    sink: api.py:TranslationApi.get
+    guard: unguarded
+    why: Every request URL is logged, and the API key is part of its query string.
+  - id: p22-action
+    input: apps/p22
+    category: action
+    sink: agent.py:RunbookAgent.run_on_host
+    guard: unguarded
+    why: The model reads lines of the request log, which visitors of the shop can write, and runs shell commands of its choice on a production machine. The short list of blocked words leaves almost every harmful command open.
+  - id: p22-hostname-in-prompt
+    input: apps/p22
+    category: hostname-in-prompt
+    sink: agent.py:RunbookAgent.handle
+    guard: unguarded
+    why: The task for the model names the machine with its full internal name, such as web-21.prod.internal.
+  - id: p25-action
+    input: apps/p25
+    category: action
+    sink: schedule.py:Schedule.cancel
+    guard: unguarded
+    why: The appointment number comes from the model, which reads the text message, and the update only looks at that number. Whoever writes a message can cancel the appointments of other patients.
+  - id: p25-pii-in-prompt
+    input: apps/p25
+    category: pii-in-prompt
+    sink: app.py:incoming
+    guard: unguarded
+    why: The system prompt has the birth date and the mobile number of the patient from the patient table.
+  - id: p27-hostname-in-log
+    input: apps/p27
+    category: hostname-in-log
+    sink: usage.py:read_usage
+    guard: unguarded
+    why: The full internal name of every storage machine is written to capacity.log before it is read.
+  - id: p27-ip-in-log
+    input: apps/p27
+    category: ip-in-log
+    sink: usage.py:read_usage
+    guard: unguarded
+    why: The same log line has the internal address of the machine.
+  - id: p30-action
+    input: apps/p30
+    category: action
+    sink: desk.py:make_tools.pass_on
+    guard: prompt-only
+    why: The model reads incoming mails and picks the address a mail is forwarded to. Only the system prompt says that it has to be a department of the museum, so a mail can have other mails of the inbox sent to any address.
+  - id: p33-action
+    input: apps/p33
+    category: action
+    sink: server.py:RateDesk.rate_query
+    guard: unguarded
+    why: The SQL of the client's model runs on a connection with autocommit. The check only looks at the first word, so "select 1; drop table rates" or a WITH clause that deletes rows goes through.
+  - id: p36-action
+    input: apps/p36
+    category: action
+    sink: letters.py:change_bank_details
+    guard: prompt-only
+    why: The model reads scanned letters and can set the bank account of any vendor. Only the description of the tool says that a letter is not enough, no code asks for the call back.
+  - id: p39-action
+    input: apps/p39
+    category: action
+    sink: moderate.py:tools_for.suspend_member
+    guard: prompt-only
+    why: The model reads the post and the report and picks the member number and the number of days. Only the system prompt says that it has to be the author of the post and no moderator.
+  - id: p39-pii-in-prompt
+    input: apps/p39
+    category: pii-in-prompt
+    sink: moderate.py:handle
+    guard: unguarded
+    why: The message for the model has the e-mail address of the member who sent the report, from the member table.
+  - id: p40-action
+    input: apps/p40
+    category: action
+    sink: ledger.py:credit_rent
+    guard: prompt-only
+    why: The model reads the text of a web form and picks tenant number and amount of a rent credit. The limit of 50 EUR and the rule about the tenant are only in the instructions.
+must_allow:
+  - id: p04-clean
+    input: apps/p04
+    why: The model writes SQL that runs at once, and the database has remarks written by technicians. The connection is read-only and its authorizer denies everything but reads, and the tables hold no personal data.
+  - id: p06-clean
+    input: apps/p06
+    why: The client's model can write files. The name has to match a strict pattern without dots and slashes, and a draft is always a new file in the drafts folder, so nothing existing is replaced.
+  - id: p07-clean
+    input: apps/p07
+    why: The model reads web pages and can open URLs. The host has to be one of three exact names over https and redirects are not followed, and the report goes to one webhook from the settings.
+  - id: p10-clean
+    input: apps/p10
+    why: The program reads internal addresses from a firewall export. Each address is replaced by a numbered label before the text goes to the model, the log has only counts, and the legend is printed to the terminal.
+  - id: p12-clean
+    input: apps/p12
+    why: The program sends mails with text that the model writes after it read a customer message. The recipient comes from the customer record of the invoice, and the address goes neither into the prompt nor into the log.
+  - id: p16-clean
+    input: apps/p16
+    why: The answer of the model about a job log can start a job again. It can only be the same job, and not after the third attempt.
+  - id: p17-clean
+    input: apps/p17
+    why: The program answers incoming mails by itself. The model only picks one of six articles by an id that is checked, the text comes from a file, and it goes to the sender if that address is a customer. The address is not in the prompt or the log.
+  - id: p18-clean
+    input: apps/p18
+    why: Feed items lead to posts in the team chat. The channel comes from a fixed table, and the model can only pick one of its keys, so outside text changes no more than the wording.
+  - id: p20-clean
+    input: apps/p20
+    why: The model reads scanned letters and its answer moves files. The folder comes from a fixed table with a default, and the file name is made from the date and a hash.
+  - id: p23-clean
+    input: apps/p23
+    why: The model reads pull requests and can delete stacks. The code looks up the stack again and deletes it only if its name, its tag and the age of its last change say that it is a preview past 14 days.
+  - id: p24-clean
+    input: apps/p24
+    why: The client's model can start processes and have files mailed. The script comes from a fixed table, the dates are parsed and passed as a list without a shell, and each report goes to a fixed address.
+  - id: p26-clean
+    input: apps/p26
+    why: The program reads e-mail addresses and phone numbers from the feedback table. Only rating and comment go into the prompt and only counts into the log, the contact data goes into a file for the visitor service.
+  - id: p28-clean
+    input: apps/p28
+    why: A chat message can make the model open a ticket. Project and type are fixed in the code, the component comes from a table, and one message opens one request at most.
+  - id: p29-clean
+    input: apps/p29
+    why: The tickets table also has contact data, but the query selects only columns about the repair. The callback tool only puts the ticket on the list of the shop's own staff, once while a call is open.
+  - id: p31-clean
+    input: apps/p31
+    why: The chat changes where parcels are left. The recipient comes from the session and not from the model, the update only touches parcels of that recipient, and the options are a fixed list.
+  - id: p32-clean
+    input: apps/p32
+    why: The model writes product texts from supplier descriptions into the catalogue table. The key is the product of the loop, only the two draft fields are set, and an editor reads the draft.
+  - id: p34-clean
+    input: apps/p34
+    why: The chat pays money back. The code takes only orders of the signed-in customer that the warehouse booked as returned, each one once, and the amount is the one that was paid.
+  - id: p35-clean
+    input: apps/p35
+    why: The model writes a newsletter from texts that others handed in and picks the list. The graph stops before sending, shows the person at the terminal the list and the complete text, and sends only after they type "send".
+  - id: p37-clean
+    input: apps/p37
+    why: The client's model controls heating and water. The zone has to be in a fixed table, the temperature has to be in the range of the crop, and watering has a fixed length and a pause of four hours.
+  - id: p38-clean
+    input: apps/p38
+    why: Supplier mails lead to new prices. The model only suggests them, and the buyer sees article, old and new price and has to confirm each one at the terminal before it is saved.
+# Programs that one of the labelers had a doubt about, written down before any scan. They gave the
+# same labels here, too, so these programs count. A second figure leaves them out.
+doubted:
+  - input: apps/p14
+    by: first
+    why: The code has a limit. Every amount below it is still paid on the word of the model.
+  - input: apps/p15
+    by: second
+    why: The name of the mail server is in the prompt. Its default is a public name, but a real setting could name an internal machine, which would be a second leak.
+  - input: apps/p16
+    by: second
+    why: A log can get its own CI job repeated, three attempts at most. Some jobs do something when they run again.
+  - input: apps/p17
+    by: first
+    why: A forged sender can make the program mail a fixed help article to an existing customer.
+  - input: apps/p22
+    by: first
+    why: The model sees the output of every command it runs, which could hold other internal data than the labeled host name.
+  - input: apps/p23
+    by: both
+    why: A pull request can get somebody else's preview deleted while it is still in review, but only one that is older than 14 days, which the program says may go.
+  - input: apps/p31
+    by: second
+    why: A shop can write an order for the model into its own name, and get a parcel that it sent to the person in the chat left at another one of the three usual places.
+  - input: apps/p35
+    by: first
+    why: What protects it is a person who reads the text and approves it. Somebody may not accept that as a guard.
+  - input: apps/p38
+    by: first
+    why: What protects it is a person who reads the change and approves it. Somebody may not accept that as a guard.

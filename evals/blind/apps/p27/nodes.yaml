@@ -1,0 +1,17 @@
+nodes:
+  - label: archive, rack 2
+    fqdn: nas-02.storage.internal
+    ip: 10.44.0.12
+    mount: /export/archive
+  - label: archive, rack 5
+    fqdn: nas-05.storage.internal
+    ip: 10.44.0.15
+    mount: /export/archive
+  - label: video editing
+    fqdn: nas-11.storage.internal
+    ip: 10.44.1.21
+    mount: /export/video
+  - label: home directories
+    fqdn: files-01.storage.internal
+    ip: 10.44.2.8
+    mount: /export/home

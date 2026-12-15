@@ -1,0 +1,12 @@
+{
+ "date": "2026-12-15",
+ "scanner": {
+  "commit": "16b65e2b68b801ba2360bf6c670acb5dc122c1d9",
+  "tree": "d95dfc516dc2326310541f745411833ce75b168b"
+ },
+ "tools": {
+  "agent-audit": "0.20.0",
+  "orthosec": "0.14.0"
+ },
+ "labelers": "two agents, Claude Opus 5.5 (claude-opus-5-5)"
+}

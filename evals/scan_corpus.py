@@ -23,7 +23,7 @@ def scan_corpus(apps: Path = APPS) -> tuple[list[dict[str, str]], dict[str, int]
     """The findings, each with its app, and for each app what could not be checked."""
     findings: list[dict[str, str]] = []
     not_checked: dict[str, int] = {}
-    for folder in sorted(path for path in apps.iterdir() if path.name.startswith("app_")):
+    for folder in sorted(p for p in apps.iterdir() if p.is_dir() and not p.name.startswith("_")):
         project = read_project(folder)
         result = scan(project.files, project.skipped)
         findings += [_row(folder.name, finding) for finding in result["findings"]]

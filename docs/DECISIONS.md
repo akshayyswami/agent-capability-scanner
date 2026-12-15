@@ -2,6 +2,25 @@
 
 One entry per decision that changes architecture or scope. Newest first.
 
+## 2026-12-15: A first run is stored as raw findings and scored again every time
+
+- **Decision:** accuracy on unseen code is measured on a set of programs that was fixed, with its labels, before any scanner read it (`evals/blind/`). The first run is recorded as raw findings, with the commit and source tree of the scanner. `make check` scores that record again, takes the recorded source out of git, runs it and compares, and fails if a program, a label or the rule mapping has changed. The figure of the current scanner is measured next to it and has a label of its own. It must not fall below the first run.
+- **Why:** a set is blind once. After the rules have been changed with its programs in view, only the first run still says something about unseen code, and a figure that nobody can check again is an estimate.
+- **Alternatives:** quote the current figure only (stops being blind with the first fix, and nobody would see it). Write the first figure into a file by hand (nothing checks it). Keep the set out of the repo (nobody else can run it).
+- **Consequence:** CI needs the full git history. The commits up to `16b65e2` must not be squashed.
+
+## 2026-12-15: Two labelers and a run for every blind label
+
+- **Decision:** the author of the programs and a second labeler know only `evals/blind/BRIEF.md`. The second one labels without seeing the first labels, then runs each program with a stand-in model. A program on which they differ and that no run settles is dropped before the scan. Programs with the same label from both count, also when one of them noted a doubt. A second figure leaves out every program with a doubt.
+- **Why:** the brief says what counts as a fault and not which guards or code shapes to use, because whoever wrote it knew the rules. Labels that one person asserts can be argued away. Whoever compares the labels knows the rules of the scanner, so that person does not pick which doubts are serious.
+- **Alternatives:** programs written by the author of the rules (not blind). Code from public repos (real, but no clean labels, and licenses to sort out).
+
+## 2026-12-15: Compared with agent-audit and OrthoSec, read in their favor
+
+- **Decision:** the benchmark runs [agent-audit](https://github.com/HeadyZhang/agent-audit) 0.20.0 and [OrthoSec](https://github.com/cloudivian-org/OrthoSec) 0.14.0 with their documented default command. Which of their rules counts as which category was written down before the run (`evals/blind/mapping.yaml`). Rules about things the labels do not cover count neither for nor against them. Their output is scored in several readings, and the best one is quoted.
+- **Why:** agent-audit is the closest known scanner. OrthoSec's README describes tracing across functions and modules and a check for a confirmation step, so it is the hardest comparison that runs offline without a key.
+- **Alternatives:** Semgrep with its public rules for AI code (best known, but the rules that were read look at one file and few of the faults here). agentic-radar (draws the workflow, reports no findings per file). Scanners that need a model to judge code (no fixed result to check again).
+
 ## 2026-12-15: Repeated evaluations are left out, in the same order as before
 
 - **Decision:** the analysis still goes through all calling contexts in rounds, in a fixed order. It now skips a context when nothing that context has read was written since. `core/watch.py` keeps track of both. Where the last context to run decides a value, every context that sets it also counts as a reader of it. What can be reached from a container is updated with each write instead of being worked out again, and values are immutable sets, so going through the same set twice costs one pass.

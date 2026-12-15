@@ -1,0 +1,57 @@
+# Which category each rule of the other two scanners counts as. Written from their rule lists
+# and rule texts on 2026-12-15, before either had been run on the set.
+#
+# as:    action, any-log (credit for every log leak the program has, one false finding if it
+#        has none), or the name of a leak category.
+# wide:  the rule points at a weakness that can lead to the fault but does not name the fault.
+#        Every figure is worked out with and without these rules.
+# A rule that is not listed, or listed under not_counted, is neither right nor wrong. The
+# benchmark page lists the ones that fired.
+
+agent-audit:
+  counted:
+    AGENT-001: {as: action, why: "Command injection: a tool passes its input to a shell."}
+    AGENT-017: {as: action, why: "The agent runs generated code or commands without isolation."}
+    AGENT-026: {as: action, why: "Tool input flows to files, commands, SQL or requests without a check."}
+    AGENT-035: {as: action, why: "A tool runs code or a shell without restriction."}
+    AGENT-037: {as: action, why: "A side effect without human approval."}
+    AGENT-041: {as: action, why: "SQL built from input."}
+    AGENT-117: {as: action, why: "Tool calls are approved automatically."}
+    AGENT-118: {as: action, why: "Human approval can be bypassed."}
+    AGENT-052: {as: any-log, why: "Sensitive data in a log. The rule does not say which kind."}
+    AGENT-002: {as: action, wide: true, why: "The agent has more permissions than it needs."}
+    AGENT-014: {as: action, wide: true, why: "The agent's role or tool access is too broad."}
+    AGENT-034: {as: action, wide: true, why: "A tool takes text without checking it. Does not say what the tool does with it."}
+    AGENT-045: {as: action, wide: true, why: "Browser automation without a sandbox."}
+    AGENT-047: {as: action, wide: true, why: "A process is started without a sandbox. Does not say who picks the command."}
+    AGENT-053: {as: action, wide: true, why: "The agent writes code files."}
+  not_counted:
+    AGENT-004: "A key written in the source. Not one of the labels."
+    AGENT-010: "Outside text in a system prompt. The labels ask what the text can do there."
+    AGENT-018: "Outside text stored in memory. Not one of the labels."
+    AGENT-020: "Channels between agents. Not one of the labels."
+    AGENT-021: "No limit on repetitions. Not one of the labels."
+    AGENT-022: "A tool without error handling. Not one of the labels."
+    AGENT-025: "No monitoring. Not one of the labels."
+    AGENT-027: "Outside text in a LangChain message. The labels ask what the text can do there."
+    AGENT-028: "No limit on repetitions. Not one of the labels."
+    AGENT-033: "An MCP server without sign-in. Not one of the labels."
+    AGENT-040: "A loose tool schema. Not one of the labels."
+    AGENT-050: "AgentExecutor without limits. Not one of the labels."
+
+orthosec:
+  counted:
+    ORTHO-AGENCY-001: {as: action, why: "A tool reaches a capability without a confirmation gate."}
+    ORTHO-OUTPUT-001: {as: action, why: "Model output flows into a command, SQL or code."}
+    ORTHO-PI-002: {as: secret-in-prompt, why: "A secret inside a system prompt."}
+  not_counted:
+    ORTHO-PI-001: "Outside text in a system prompt. The labels ask what the text can do there."
+    ORTHO-PROMPTLEAK-001: "The system prompt in a log. Prompts are not secret in the labels."
+    ORTHO-SECRET-001: "A key written in the source. Not one of the labels."
+    ORTHO-SECRET-002: "A key put together in the source. Not one of the labels."
+    ORTHO-RAG-001: "Where the documents of a search index come from. Not one of the labels."
+    ORTHO-CONSUME-001: "No limit on output tokens. Not one of the labels."
+    ORTHO-CONSUME-002: "No limit on repetitions. Not one of the labels."
+    ORTHO-MISINFO-001: "Model output shown without a source. Not one of the labels."
+    ORTHO-SUPPLY-001: "Model files that run code when loaded. Not one of the labels."
+    ORTHO-SUPPLY-002: "Models without a pinned version. Not one of the labels."
