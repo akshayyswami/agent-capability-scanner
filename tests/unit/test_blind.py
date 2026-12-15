@@ -232,6 +232,15 @@ def test_a_run_that_differs_from_the_label_is_reported(
     assert message in problem
 
 
+def test_misses_with_and_without_a_not_checked_entry() -> None:
+    rows = [{"program": "p01", "category": "action", "guard": "unguarded", "sink": "app.py:send"}]
+    unclear = {"p01": 1, "p02": 2, "p03": 0, "p04": 0, "p05": 1}
+    result = figures.mine(rows, unclear, CORPUS, frozenset({"p03"}))
+    assert (result["missed_with_not_checked"], result["missed_in_silence"]) == (2, 2)
+    assert result["places_not_checked"] == 4
+    assert counts(result["without_doubted"]["all"]) == (1, 2, 0)
+
+
 def test_the_scanner_must_not_fall_below_its_first_run() -> None:
     then = {"all": {"precision": 0.8, "recall": 0.5}}
     assert figures.worse({"all": {"precision": 0.8, "recall": 0.6}}, then) == []

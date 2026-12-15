@@ -20,10 +20,12 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - Leak findings for keys, personal data, internal host names and private IP addresses that reach a prompt, a tool result or a log, such as `secret-in-prompt`. Values that the code takes out first are not reported.
 - `not_checked` entries for checks that cannot be read, such as a policy package, a policy service or a pattern that is only known at run time.
 - Precision and recall of the scanner on the sample apps, measured by `make evals`. `make check` fails if a fault is missed or a clean twin is flagged.
+- A blind set of 40 small agent programs with labels, fixed before any scanner read them, and a benchmark against agent-audit 0.20.0 and OrthoSec 0.14.0 (`evals/blind/`). Two labelers worked without knowledge of the scanner, and every program is run to show its label. The first run of all three scanners is recorded. `make check` scores it again, repeats this scanner's part from the source it had then, and fails if a program, a label or a recorded finding changes. `make benchmark` runs the other two again.
 - The analyzer knows `pandas`, `aiosmtplib`, `boto3.resource`, pydantic settings, `rich` consoles and the column names in the text of a query. It follows rows into dataclasses and pydantic models, defaults of fields, and `@contextmanager` functions.
 
 ### Changed
 
+- The README quotes precision and recall on the blind set. The figures on the 20 sample apps are now called a regression check.
 - The answer to a LangGraph `interrupt` is a `user-input` source in the graph.
 - A model with one tool is linked to the side effect that uses its arguments, also when the code does not compare the tool's name.
 - Large projects are analyzed much faster, with the same output. The analysis skips functions that would find the same values again, and code that reads attributes in a loop no longer makes it go on for hours. In a project where such a loop makes too many names, a call the catalog does not describe can be shown with a short name (`lib..send`).

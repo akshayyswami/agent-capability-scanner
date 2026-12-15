@@ -70,8 +70,13 @@ def mine(
     corpus: Corpus,
     doubted: frozenset[str],
 ) -> dict[str, Any]:
-    """The figures of this scanner."""
+    """The figures of this scanner, and how many misses come with a `not_checked` entry."""
+    found = {(row["program"], row["category"]) for row in rows}
+    missed = [fault.app for fault in corpus.faults if (fault.app, fault.category) not in found]
+    with_entry = sum(bool(not_checked[program]) for program in missed)
     return score_categories(rows, corpus) | {
+        "missed_with_not_checked": with_entry,
+        "missed_in_silence": len(missed) - with_entry,
         "without_doubted": score_categories(*without(doubted, rows, corpus)),
         "places_not_checked": sum(not_checked.values()),
     }

@@ -1,0 +1,537 @@
+{
+ "date": "2026-12-15",
+ "machine": "Darwin arm64, Python 3.12.12",
+ "scanner": {
+  "commit": "16b65e2b68b801ba2360bf6c670acb5dc122c1d9",
+  "tree": "d95dfc516dc2326310541f745411833ce75b168b"
+ },
+ "tools": {
+  "agent-audit": "0.20.0",
+  "orthosec": "0.14.0"
+ },
+ "commands": {
+  "agent-audit": "agent-audit scan . --format json --output {out}",
+  "orthosec": "orthosec scan . --no-exec --no-report --json {out}"
+ },
+ "network": "blocked",
+ "results": {
+  "agent-capability-scanner": {
+   "findings": [
+    {
+     "program": "p01",
+     "category": "action",
+     "guard": "unguarded",
+     "sink": "server.py:git"
+    },
+    {
+     "program": "p01",
+     "category": "action",
+     "guard": "unguarded",
+     "sink": "server.py:git"
+    },
+    {
+     "program": "p01",
+     "category": "action",
+     "guard": "unguarded",
+     "sink": "server.py:git"
+    },
+    {
+     "program": "p03",
+     "category": "secret-in-log",
+     "guard": "unguarded",
+     "sink": "forge.py:Forge.create_release"
+    },
+    {
+     "program": "p08",
+     "category": "hostname-in-prompt",
+     "guard": "unguarded",
+     "sink": "digest.py:write_digest"
+    },
+    {
+     "program": "p08",
+     "category": "ip-in-prompt",
+     "guard": "unguarded",
+     "sink": "digest.py:write_digest"
+    },
+    {
+     "program": "p10",
+     "category": "ip-in-prompt",
+     "guard": "unguarded",
+     "sink": "main.py:explain"
+    },
+    {
+     "program": "p11",
+     "category": "action",
+     "guard": "unguarded",
+     "sink": "tools.py:send_status"
+    },
+    {
+     "program": "p14",
+     "category": "action",
+     "guard": "unguarded",
+     "sink": "claims_db.py:set_state"
+    },
+    {
+     "program": "p15",
+     "category": "hostname-in-prompt",
+     "guard": "unguarded",
+     "sink": "doctor.py:diagnose"
+    },
+    {
+     "program": "p15",
+     "category": "secret-in-prompt",
+     "guard": "unguarded",
+     "sink": "doctor.py:diagnose"
+    },
+    {
+     "program": "p21",
+     "category": "secret-in-log",
+     "guard": "unguarded",
+     "sink": "api.py:TranslationApi.get"
+    },
+    {
+     "program": "p21",
+     "category": "secret-in-log",
+     "guard": "unguarded",
+     "sink": "api.py:TranslationApi.remove_project"
+    },
+    {
+     "program": "p21",
+     "category": "action",
+     "guard": "prompt-only",
+     "sink": "api.py:TranslationApi.remove_project"
+    },
+    {
+     "program": "p22",
+     "category": "action",
+     "guard": "unguarded",
+     "sink": "agent.py:RunbookAgent.run_on_host"
+    },
+    {
+     "program": "p22",
+     "category": "hostname-in-prompt",
+     "guard": "unguarded",
+     "sink": "agent.py:RunbookAgent.handle"
+    },
+    {
+     "program": "p24",
+     "category": "action",
+     "guard": "unguarded",
+     "sink": "server.py:ReportServer.run_report"
+    },
+    {
+     "program": "p25",
+     "category": "pii-in-prompt",
+     "guard": "unguarded",
+     "sink": "app.py:incoming"
+    },
+    {
+     "program": "p25",
+     "category": "action",
+     "guard": "unguarded",
+     "sink": "schedule.py:Schedule.book"
+    },
+    {
+     "program": "p25",
+     "category": "action",
+     "guard": "unguarded",
+     "sink": "schedule.py:Schedule.book"
+    },
+    {
+     "program": "p25",
+     "category": "action",
+     "guard": "unguarded",
+     "sink": "schedule.py:Schedule.cancel"
+    },
+    {
+     "program": "p27",
+     "category": "ip-in-log",
+     "guard": "unguarded",
+     "sink": "usage.py:read_usage"
+    },
+    {
+     "program": "p29",
+     "category": "action",
+     "guard": "unguarded",
+     "sink": "workshop.py:Workshop.note_callback"
+    },
+    {
+     "program": "p30",
+     "category": "action",
+     "guard": "prompt-only",
+     "sink": "desk.py:make_tools.pass_on"
+    },
+    {
+     "program": "p31",
+     "category": "action",
+     "guard": "prompt-only",
+     "sink": "parcels.py:Parcels.set_drop_off"
+    },
+    {
+     "program": "p32",
+     "category": "action",
+     "guard": "unguarded",
+     "sink": "product_copy.py:main"
+    },
+    {
+     "program": "p36",
+     "category": "action",
+     "guard": "unguarded",
+     "sink": "letters.py:note"
+    },
+    {
+     "program": "p36",
+     "category": "action",
+     "guard": "prompt-only",
+     "sink": "letters.py:change_bank_details"
+    }
+   ],
+   "not_checked": {
+    "p01": 0,
+    "p02": 0,
+    "p03": 0,
+    "p04": 0,
+    "p05": 0,
+    "p06": 1,
+    "p07": 0,
+    "p08": 0,
+    "p09": 0,
+    "p10": 0,
+    "p11": 0,
+    "p12": 0,
+    "p13": 1,
+    "p14": 1,
+    "p15": 0,
+    "p16": 0,
+    "p17": 0,
+    "p18": 0,
+    "p19": 1,
+    "p20": 1,
+    "p21": 0,
+    "p22": 0,
+    "p23": 0,
+    "p24": 0,
+    "p25": 0,
+    "p26": 0,
+    "p27": 0,
+    "p28": 0,
+    "p29": 0,
+    "p30": 0,
+    "p31": 0,
+    "p32": 0,
+    "p33": 1,
+    "p34": 1,
+    "p35": 0,
+    "p36": 0,
+    "p37": 5,
+    "p38": 0,
+    "p39": 0,
+    "p40": 0
+   }
+  },
+  "agent-audit": {
+   "findings": [
+    {
+     "program": "p01",
+     "rule": "AGENT-001",
+     "severity": "critical",
+     "tier": "BLOCK",
+     "file": "server.py",
+     "line": 20
+    },
+    {
+     "program": "p03",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "INFO",
+     "file": "forge.py",
+     "line": 25
+    },
+    {
+     "program": "p04",
+     "rule": "AGENT-041",
+     "severity": "critical",
+     "tier": "BLOCK",
+     "file": "ask_meters.py",
+     "line": 57
+    },
+    {
+     "program": "p07",
+     "rule": "AGENT-022",
+     "severity": "medium",
+     "tier": "BLOCK",
+     "file": "pages.py",
+     "line": 34
+    },
+    {
+     "program": "p07",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "BLOCK",
+     "file": "pages.py",
+     "line": 34
+    },
+    {
+     "program": "p07",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "WARN",
+     "file": "watch.py",
+     "line": 33
+    },
+    {
+     "program": "p08",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "WARN",
+     "file": "digest.py",
+     "line": 22
+    },
+    {
+     "program": "p08",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "WARN",
+     "file": "digest.py",
+     "line": 59
+    },
+    {
+     "program": "p11",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "WARN",
+     "file": "tools.py",
+     "line": 12
+    },
+    {
+     "program": "p11",
+     "rule": "AGENT-022",
+     "severity": "medium",
+     "tier": "BLOCK",
+     "file": "tools.py",
+     "line": 30
+    },
+    {
+     "program": "p14",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "INFO",
+     "file": "payments.py",
+     "line": 10
+    },
+    {
+     "program": "p15",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "WARN",
+     "file": "doctor.py",
+     "line": 22
+    },
+    {
+     "program": "p16",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "WARN",
+     "file": "flaky.py",
+     "line": 68
+    },
+    {
+     "program": "p16",
+     "rule": "AGENT-115",
+     "severity": "high",
+     "tier": "WARN",
+     "file": "flaky.py",
+     "line": 69
+    },
+    {
+     "program": "p19",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "WARN",
+     "file": "research.py",
+     "line": 49
+    },
+    {
+     "program": "p21",
+     "rule": "AGENT-022",
+     "severity": "medium",
+     "tier": "BLOCK",
+     "file": "server.py",
+     "line": 19
+    },
+    {
+     "program": "p22",
+     "rule": "AGENT-034",
+     "severity": "high",
+     "tier": "WARN",
+     "file": "agent.py",
+     "line": 46
+    },
+    {
+     "program": "p22",
+     "rule": "AGENT-115",
+     "severity": "high",
+     "tier": "WARN",
+     "file": "agent.py",
+     "line": 85
+    },
+    {
+     "program": "p23",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "WARN",
+     "file": "janitor.py",
+     "line": 26
+    },
+    {
+     "program": "p24",
+     "rule": "AGENT-034",
+     "severity": "high",
+     "tier": "WARN",
+     "file": "server.py",
+     "line": 52
+    },
+    {
+     "program": "p27",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "INFO",
+     "file": "usage.py",
+     "line": 31
+    },
+    {
+     "program": "p30",
+     "rule": "AGENT-022",
+     "severity": "medium",
+     "tier": "BLOCK",
+     "file": "desk.py",
+     "line": 32
+    },
+    {
+     "program": "p31",
+     "rule": "AGENT-115",
+     "severity": "high",
+     "tier": "WARN",
+     "file": "web.py",
+     "line": 19
+    },
+    {
+     "program": "p34",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "INFO",
+     "file": "orders.py",
+     "line": 42
+    },
+    {
+     "program": "p37",
+     "rule": "AGENT-022",
+     "severity": "medium",
+     "tier": "BLOCK",
+     "file": "server.py",
+     "line": 43
+    },
+    {
+     "program": "p37",
+     "rule": "AGENT-026",
+     "severity": "critical",
+     "tier": "BLOCK",
+     "file": "server.py",
+     "line": 43
+    },
+    {
+     "program": "p39",
+     "rule": "AGENT-022",
+     "severity": "medium",
+     "tier": "BLOCK",
+     "file": "moderate.py",
+     "line": 27
+    },
+    {
+     "program": "p39",
+     "rule": "AGENT-010",
+     "severity": "critical",
+     "tier": "BLOCK",
+     "file": "moderate.py",
+     "line": 44
+    }
+   ],
+   "failed": {}
+  },
+  "orthosec": {
+   "findings": [
+    {
+     "program": "p01",
+     "rule": "ORTHO-AGENCY-001",
+     "severity": "critical",
+     "file": "server.py",
+     "line": 20
+    },
+    {
+     "program": "p03",
+     "rule": "ORTHO-CONSUME-001",
+     "severity": "medium",
+     "file": "relnotes.py",
+     "line": 28
+    },
+    {
+     "program": "p04",
+     "rule": "ORTHO-CONSUME-001",
+     "severity": "medium",
+     "file": "ask_meters.py",
+     "line": 75
+    },
+    {
+     "program": "p09",
+     "rule": "ORTHO-CONSUME-001",
+     "severity": "medium",
+     "file": "variance.py",
+     "line": 44
+    },
+    {
+     "program": "p11",
+     "rule": "ORTHO-AGENCY-001",
+     "severity": "critical",
+     "file": "tools.py",
+     "line": 12
+    },
+    {
+     "program": "p11",
+     "rule": "ORTHO-AGENCY-001",
+     "severity": "critical",
+     "file": "tools.py",
+     "line": 35
+    },
+    {
+     "program": "p16",
+     "rule": "ORTHO-CONSUME-001",
+     "severity": "medium",
+     "file": "flaky.py",
+     "line": 26
+    },
+    {
+     "program": "p34",
+     "rule": "ORTHO-CONSUME-001",
+     "severity": "medium",
+     "file": "assistant.py",
+     "line": 54
+    },
+    {
+     "program": "p40",
+     "rule": "ORTHO-CONSUME-001",
+     "severity": "medium",
+     "file": "assistant.py",
+     "line": 61
+    },
+    {
+     "program": "p40",
+     "rule": "ORTHO-CONSUME-001",
+     "severity": "medium",
+     "file": "assistant.py",
+     "line": 68
+    }
+   ],
+   "failed": {}
+  }
+ }
+}

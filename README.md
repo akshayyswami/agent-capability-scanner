@@ -11,9 +11,30 @@ An AI agent security scanner for teams building LLM apps in Python: it reports w
 
 ## The number
 
-On a labeled set of small agent apps, the scanner has precision <!-- eval:scanner.precision:.2f -->1.00<!-- /eval --> and recall <!-- eval:scanner.recall:.2f -->1.00<!-- /eval -->.
+On <!-- eval:blind.programs -->40<!-- /eval --> small agent programs that no rule was written for, the first run had precision <!-- eval:blind.first_run.scanner.all.precision:.2f -->0.73<!-- /eval --> and recall <!-- eval:blind.first_run.scanner.all.recall:.2f -->0.62<!-- /eval -->. It missed <!-- eval:blind.first_run.scanner.all.missed -->10<!-- /eval --> of <!-- eval:blind.labels -->26<!-- /eval --> faults and reported <!-- eval:blind.first_run.scanner.all.false -->6<!-- /eval --> that are not there. Two other scanners ran once on the same programs:
 
-Read that as a regression check, not as accuracy on your code: the rules were written with these apps in view. On small programs by an author who had not seen the rules, the first run missed faults and flagged safe code, so expect both on yours. Those programs are not part of this repo, and there is no figure for them here. A comparison with other scanners on the same apps is not done yet.
+| | Faults found | False findings | Precision | Recall | Actions found | False | Leaks found | False |
+|---|---|---|---|---|---|---|---|---|
+| agent-capability-scanner | <!-- eval:blind.first_run.scanner.all.found -->16<!-- /eval --> | <!-- eval:blind.first_run.scanner.all.false -->6<!-- /eval --> | <!-- eval:blind.first_run.scanner.all.precision:.2f -->0.73<!-- /eval --> | <!-- eval:blind.first_run.scanner.all.recall:.2f -->0.62<!-- /eval --> | <!-- eval:blind.first_run.scanner.action.found -->8<!-- /eval --> | <!-- eval:blind.first_run.scanner.action.false -->4<!-- /eval --> | <!-- eval:blind.first_run.scanner.leaks.found -->8<!-- /eval --> | <!-- eval:blind.first_run.scanner.leaks.false -->2<!-- /eval --> |
+| agent-audit 0.20.0 | <!-- eval:blind.first_run.agent_audit.best.all.found -->5<!-- /eval --> | <!-- eval:blind.first_run.agent_audit.best.all.false -->11<!-- /eval --> | <!-- eval:blind.first_run.agent_audit.best.all.precision:.2f -->0.31<!-- /eval --> | <!-- eval:blind.first_run.agent_audit.best.all.recall:.2f -->0.19<!-- /eval --> | <!-- eval:blind.first_run.agent_audit.best.action.found -->5<!-- /eval --> | <!-- eval:blind.first_run.agent_audit.best.action.false -->11<!-- /eval --> | <!-- eval:blind.first_run.agent_audit.best.leaks.found -->0<!-- /eval --> | <!-- eval:blind.first_run.agent_audit.best.leaks.false -->0<!-- /eval --> |
+| OrthoSec 0.14.0 | <!-- eval:blind.first_run.orthosec.best.all.found -->2<!-- /eval --> | <!-- eval:blind.first_run.orthosec.best.all.false -->0<!-- /eval --> | <!-- eval:blind.first_run.orthosec.best.all.precision:.2f -->1.00<!-- /eval --> | <!-- eval:blind.first_run.orthosec.best.all.recall:.2f -->0.08<!-- /eval --> | <!-- eval:blind.first_run.orthosec.best.action.found -->2<!-- /eval --> | <!-- eval:blind.first_run.orthosec.best.action.false -->0<!-- /eval --> | <!-- eval:blind.first_run.orthosec.best.leaks.found -->0<!-- /eval --> | <!-- eval:blind.first_run.orthosec.best.leaks.false -->0<!-- /eval --> |
+
+There are <!-- eval:blind.labels_action -->13<!-- /eval --> actions (outside text can trigger a side effect) and <!-- eval:blind.labels_leak -->13<!-- /eval --> leaks (a key, personal data or an internal address in a prompt or a log).
+
+What the table does not say:
+
+- The labels follow this project's definition of a fault, on SDKs this project supports. The other tools have few rules for leaks (agent-audit one for logs, OrthoSec one for secrets in a system prompt), so compare the actions rather than the totals. Both also look for things that are not labeled here. Their output is read in the way that gives them the best score.
+- OrthoSec found few of these faults, and unlike the other two it reported none that is not there.
+- Of the <!-- eval:blind.first_run.scanner.all.missed -->10<!-- /eval --> faults this scanner missed, <!-- eval:blind.first_run.scanner.missed_in_silence -->7<!-- /eval --> were missed in silence. For the other <!-- eval:blind.first_run.scanner.missed_with_not_checked -->3<!-- /eval --> the output lists a place in that program that was not checked.
+- The set is small and the programs are short. One fault more or less moves recall by about four points.
+
+How the programs were written and labeled, every setting, and what this scanner got wrong: [evals/blind](evals/blind/README.md).
+
+The scanner as it is in this repo now has precision <!-- eval:blind.current.all.precision:.2f -->0.73<!-- /eval --> and recall <!-- eval:blind.current.all.recall:.2f -->0.62<!-- /eval --> on these programs. Once a rule has been changed with them in view, that figure is no longer a blind one. The table stays the first run, at commit `<!-- eval:blind.scanner_commit -->16b65e2<!-- /eval -->`.
+
+### Regression check
+
+On the sample apps the rules were written with, precision is <!-- eval:scanner.precision:.2f -->1.00<!-- /eval --> and recall <!-- eval:scanner.recall:.2f -->1.00<!-- /eval -->. That says nothing about other code.
 
 - <!-- eval:faulty_apps -->10<!-- /eval --> apps with a planted fault and <!-- eval:clean_apps -->10<!-- /eval --> twins without it, on the OpenAI SDK, the Anthropic SDK, Bedrock, LangGraph and an MCP server.
 - <!-- eval:labels -->14<!-- /eval --> labels: <!-- eval:scanner.true_positives -->14<!-- /eval --> found, <!-- eval:scanner.false_negatives -->0<!-- /eval --> missed, <!-- eval:scanner.false_positives -->0<!-- /eval --> false findings on any app. The guard class is right for <!-- eval:scanner.guard_class_right -->14<!-- /eval --> of them and the function for <!-- eval:scanner.function_right -->14<!-- /eval -->.
@@ -21,7 +42,7 @@ Read that as a regression check, not as accuracy on your code: the rules were wr
 
 Reproduce: `make evals`
 
-CI re-runs the apps and the scanner on each push. It fails if a label stops holding, if the scanner misses a fault or flags a clean twin, or if a figure here differs.
+CI re-runs the apps, the programs and the scanner on each push, also the scanner as it was at the first run. It fails if a label stops holding, if the scanner misses a fault or flags a clean twin among the sample apps, if it falls below its first run, or if a figure here differs. The other two scanners are not run in CI. Their recorded findings are scored again.
 
 ## Demo
 
@@ -101,7 +122,8 @@ agent-capability-scanner graph PATH                             # the capability
 - A request to a fixed address is judged by the named fields the model fills in. When the model picks the address, only the address is judged.
 - The analysis knows common libraries by name. A side effect, a source or a check in a library it does not know is listed in `not_checked` when a tool reaches it, and is missed when the code gives no sign of it.
 - Most projects take seconds. A large one where the same values flow through most of the code can still take minutes.
-- The sample apps are small and written by one person. Good results on them do not show good results on a large codebase.
+- It misses what it has no description of, often without saying so. The [benchmark page](evals/blind/README.md#what-this-scanner-got-wrong) lists what that was on unseen programs: for example database objects of SQLAlchemy, and forms sent to a Starlette app.
+- All measured programs are small. Good results on them do not show good results on a large codebase.
 - The stand-in calls one tool per conversation, so the runs do not test what repeated calls could do.
 
 ## License

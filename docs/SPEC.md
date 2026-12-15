@@ -32,7 +32,11 @@ Deterministic analyzer (AST + rules) proposes candidate paths. The skill confirm
 
 ## The number
 
-**Precision and recall** on a public labeled corpus of small vulnerable agent apps and their safe twins, compared with existing scanners run on the same corpus, settings published. Scored per app and category: `uv run python evals/score.py findings.json`. The apps: `make evals`.
+**Precision and recall of the first run on a blind set**: small agent programs, faulty and safe, that no rule was written for, with labels fixed before the scan. Compared with two existing scanners that ran once on the same programs, settings published. Scored per program and category. The set, the method and the results: `evals/blind/README.md`.
+
+The 20 sample apps in `evals/fixtures/` are a regression check. The rules were written with them in view, so their precision and recall say nothing about other code. Scored per app and category: `uv run python evals/score.py findings.json`.
+
+`make evals` measures both.
 
 ## Planted faults
 
@@ -47,7 +51,8 @@ Deterministic analyzer (AST + rules) proposes candidate paths. The skill confirm
 - M1 (done 2026-12-14): corpus of 10 vulnerable apps + 10 safe twins, labels in `evals/faults.yaml`, each proven by running the app, scoring script tested in CI. CI itself has not run: the repo is not on GitHub.
 - M2 (done 2026-12-14): analyzer: tools, side effects, sources, call sites → capability graph JSON (`agent-capability-scanner graph PATH`). It reads both MCP server names, `MCPServer` (mcp 2.x, used by the corpus) and `FastMCP` (1.x). Acceptance test: `tests/integration/test_corpus_graph.py` checks the graph of every sample app.
 - M3 (done 2026-12-15): path finding, guard classification, secrets, PII, hostnames and IP addresses flowing into prompts or logs, SARIF output (`agent-capability-scanner scan PATH`). Precision and recall on the corpus are measured by `make evals` and checked in `make check`. Acceptance test: `tests/integration/test_corpus_findings.py` checks category, guard class, side effect and source for every sample app.
-- M4: skill verification pass, report, benchmark against 2 existing scanners, v0.1.0.
+- M4, part 1 (done 2026-12-15): blind set of 40 programs and benchmark against agent-audit and OrthoSec (`evals/blind/`). The first run is recorded and scored again in `make check`. CI has still not run: the repo is not on GitHub.
+- M4, part 2: skill verification pass, Markdown report with the graph, v0.1.0.
 
 ## Distribution
 

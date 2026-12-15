@@ -34,6 +34,25 @@ flowchart LR
     findings[another scanner's findings] --> score
 ```
 
+The blind set has a measurement of its own (`evals/blind/`). Dashed arrows run only by hand.
+
+```mermaid
+flowchart LR
+    sums[SHA256SUMS] --> same[frozen.py: nothing has changed]
+    set[programs, labels, mapping] --> same
+    set --> runs[proofs.py and runs/: what each program lets happen]
+    set -.-> bench[benchmark.py: three scanners, once]
+    bench -.-> record[baseline/blind-first-run.json: raw findings]
+    git[source tree of 16b65e2] --> replay[replay.py: this scanner as it was]
+    replay --> equal[same findings as in the record]
+    record --> equal
+    record --> scoring[scoring.py: mapping and readings]
+    now[this scanner as it is now] --> scoring
+    scoring --> figures[figures.py, called by measure.py]
+```
+
+`runs/` puts a stand-in in place of everything outside a program: web, AWS, mail, commands, and the packages that are not installed.
+
 ## The analyzer
 
 - `core/values.py`: the abstract values. Each is named by the place in the code that created it, so there are finitely many and the loop ends.

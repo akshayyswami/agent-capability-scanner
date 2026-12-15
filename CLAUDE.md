@@ -22,4 +22,4 @@ Private context, if present: `../../briefs/agent-capability-scanner.md`. Read it
 
 ## Current milestone
 
-M4: skill verification pass, report, benchmark against 2 existing scanners, v0.1.0. M1, M2 and M3 are done. Never read `evals/faults.yaml` or `evals/harness/proofs.py` to shape a rule for one app.
+M4, part 2: skill verification pass, Markdown report with the graph, v0.1.0. M1, M2, M3 and the blind benchmark (M4, part 1) are done. Never read `evals/faults.yaml`, `evals/harness/proofs.py` or `evals/blind/labels.yaml` to shape a rule for one app. Never change a file listed in `evals/blind/SHA256SUMS` or the recorded first run, and never squash the history up to `16b65e2`: `make check` runs the scanner from it.
