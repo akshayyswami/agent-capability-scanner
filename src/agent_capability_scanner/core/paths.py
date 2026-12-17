@@ -469,6 +469,7 @@ SOURCES = {
     "document": "a document is read",
     "retrieval": "documents are retrieved",
     "http-request": "a web request comes in",
+    "cloud-event": "the cloud calls the function with an event",
     "process-output": "the output of a program is read",
     "mcp-response": "an MCP server answers",
     "mcp-client": "an MCP client sends arguments its model chose",

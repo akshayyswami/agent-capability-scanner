@@ -1,6 +1,6 @@
 # Blind set and benchmark
 
-<!-- eval:blind.programs:d -->40<!-- /eval --> small agent programs that no rule was written for, scanned once by three tools. The 20 sample apps in `evals/fixtures/` cannot say how the scanner does on unseen code, because its rules were written with them in view. This set was made to say that.
+<!-- eval:blind.programs:d -->40<!-- /eval --> small agent programs that no rule had been written for when three tools scanned them once. The 20 sample apps in `evals/fixtures/` cannot say how the scanner does on unseen code, because its rules were written with them in view. This set was made to say that.
 
 ## How it was made
 
@@ -65,19 +65,19 @@ Each program was scanned as a project of its own, on macOS with Python 3.12. For
 
 **Findings that count neither for nor against**, because the labels do not cover them: agent-audit reported a tool without error handling (`AGENT-022`, <!-- eval:blind.first_run.agent_audit.rules_not_counted.AGENT-022 -->6<!-- /eval --> times), a background loop without an end (`AGENT-115`, <!-- eval:blind.first_run.agent_audit.rules_not_counted.AGENT-115 -->3<!-- /eval -->) and outside text in a system prompt (`AGENT-010`, <!-- eval:blind.first_run.agent_audit.rules_not_counted.AGENT-010 -->1<!-- /eval -->). OrthoSec reported missing limits on output tokens (`ORTHO-CONSUME-001`, <!-- eval:blind.first_run.orthosec.rules_not_counted.ORTHO-CONSUME-001 -->7<!-- /eval -->). `AGENT-115` is not in the mapping, because the rule list it was written from does not have it. The mapping says that such a rule does not count.
 
-**This scanner** names the right guard class for <!-- eval:blind.first_run.scanner.guard_class_right -->15<!-- /eval --> and the right function for <!-- eval:blind.first_run.scanner.function_right -->15<!-- /eval --> of the <!-- eval:blind.first_run.scanner.all.found -->16<!-- /eval --> faults it found. As it is in this repo now, it has precision <!-- eval:blind.current.all.precision:.2f -->0.73<!-- /eval --> and recall <!-- eval:blind.current.all.recall:.2f -->0.62<!-- /eval --> on the same programs.
+**This scanner** names the right guard class for <!-- eval:blind.first_run.scanner.guard_class_right -->15<!-- /eval --> and the right function for <!-- eval:blind.first_run.scanner.function_right -->15<!-- /eval --> of the <!-- eval:blind.first_run.scanner.all.found -->16<!-- /eval --> faults it found.
 
 ## What this scanner got wrong
 
-Each cause was confirmed by changing that one spot in a copy of the program and scanning again.
+This is about the first run. Each cause was confirmed by changing that one spot in a copy of the program and scanning again. What has been fixed since is in the [next section](#since-the-first-run).
 
-Missed, and the output says that something was not checked:
+Missed, and the output says that something was not checked. None of these is fixed:
 
 - `p13`: the text comes from a PDF library (`pypdf`) that the scanner has no description of.
 - `p19`: the folder in `target.startswith(NOTES_DIR)` is worked out at run time, so the check is not judged.
 - `p33`: the tools of a low-level MCP `Server` are not analyzed.
 
-Missed in silence:
+Missed in silence. All of these are fixed, and the faults are found now:
 
 - `p02`: a record gets to the tool through the lifespan context of an MCP server.
 - `p05`: the fields of a request to a Lambda function are not followed as personal data.
@@ -86,7 +86,7 @@ Missed in silence:
 - `p39`: rows read and changed through SQLAlchemy objects are not followed. This hides an action and a leak.
 - `p40`: a form sent to a Starlette route is not recognized as outside text.
 
-Reported, but not a fault:
+Reported, but not a fault. None of these is fixed:
 
 - `p10`: addresses and other columns are counted together in a `Counter`, and the scanner does not keep the columns apart.
 - `p15`: the mail server in `SMTP_HOST` is taken for an internal machine. A labeler had the same doubt.
@@ -94,6 +94,26 @@ Reported, but not a fault:
 - `p29`: the number of a ticket counts as a target, although all it can do is ask for one callback for an existing ticket.
 - `p31`: the SQL changes only parcels of the person in the chat, and the scanner does not read that as a limit. A labeler had a doubt here, too.
 - `p32`: the answer is written into a draft field and decides whether that happens. The scanner counts both as a risk, although the code picks the record and an editor sees the draft.
+
+## Since the first run
+
+From here on the programs are no longer unseen: rules were changed with them in view. The scanner as it is in this repo now:
+
+| | Faults found | False findings | Precision | Recall | Missed | Missed in silence |
+|---|---|---|---|---|---|---|
+| first run, the blind figure | <!-- eval:blind.first_run.scanner.all.found -->16<!-- /eval --> | <!-- eval:blind.first_run.scanner.all.false -->6<!-- /eval --> | <!-- eval:blind.first_run.scanner.all.precision:.2f -->0.73<!-- /eval --> | <!-- eval:blind.first_run.scanner.all.recall:.2f -->0.62<!-- /eval --> | <!-- eval:blind.first_run.scanner.all.missed -->10<!-- /eval --> | <!-- eval:blind.first_run.scanner.missed_in_silence -->7<!-- /eval --> |
+| now, not a blind figure | <!-- eval:blind.current.all.found -->23<!-- /eval --> | <!-- eval:blind.current.all.false -->7<!-- /eval --> | <!-- eval:blind.current.all.precision:.2f -->0.77<!-- /eval --> | <!-- eval:blind.current.all.recall:.2f -->0.88<!-- /eval --> | <!-- eval:blind.current.all.missed -->3<!-- /eval --> | <!-- eval:blind.current.missed_in_silence -->0<!-- /eval --> |
+
+On 2026-12-16 the causes of the silent misses were fixed, each as a rule about the SDK, the framework or the kind of data. No rule looks at a name that only a program of this set has. The tests for them use other programs, each with a variant that is safe.
+
+- `p02`: what the `lifespan` of an MCP server sets up gets to the tools through their context. If it comes from a package that is not analyzed, the output says so.
+- `p05`: the event of a cloud function is outside text. When a whole request is logged or put into a prompt, it counts as holding the personal fields that the code reads from it.
+- `p09`: pay is personal data, in a field or a column. The salary in a job advert and totals over many people are not.
+- `p27`: `fqdn` and names for a private DNS name are internal host names, unless the name says that they are public.
+- `p39`: rows of SQLAlchemy, SQLModel and Flask-SQLAlchemy are followed as objects. Setting an attribute, deleting or adding an object, and `update`, `insert` and `delete` statements are writes to a database.
+- `p40`: forms, bodies and parameters of Starlette routes are outside text.
+
+**One false finding is new.** In `p05` the code keeps only the words of the answer that are in a fixed set, in a comprehension inside the arguments of the write. The scanner does not read that as a limit. It did not at the first run either, but then it did not see the outside text that gets there.
 
 ## What to keep in mind
 

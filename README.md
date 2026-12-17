@@ -11,7 +11,7 @@ An AI agent security scanner for teams building LLM apps in Python: it reports w
 
 ## The number
 
-On <!-- eval:blind.programs -->40<!-- /eval --> small agent programs that no rule was written for, the first run had precision <!-- eval:blind.first_run.scanner.all.precision:.2f -->0.73<!-- /eval --> and recall <!-- eval:blind.first_run.scanner.all.recall:.2f -->0.62<!-- /eval -->. It missed <!-- eval:blind.first_run.scanner.all.missed -->10<!-- /eval --> of <!-- eval:blind.labels -->26<!-- /eval --> faults and reported <!-- eval:blind.first_run.scanner.all.false -->6<!-- /eval --> that are not there. Two other scanners ran once on the same programs:
+On <!-- eval:blind.programs -->40<!-- /eval --> small agent programs that no rule had been written for, the first run had precision <!-- eval:blind.first_run.scanner.all.precision:.2f -->0.73<!-- /eval --> and recall <!-- eval:blind.first_run.scanner.all.recall:.2f -->0.62<!-- /eval -->. It missed <!-- eval:blind.first_run.scanner.all.missed -->10<!-- /eval --> of <!-- eval:blind.labels -->26<!-- /eval --> faults and reported <!-- eval:blind.first_run.scanner.all.false -->6<!-- /eval --> that are not there. Two other scanners ran once on the same programs:
 
 | | Faults found | False findings | Precision | Recall | Actions found | False | Leaks found | False |
 |---|---|---|---|---|---|---|---|---|
@@ -30,7 +30,7 @@ What the table does not say:
 
 How the programs were written and labeled, every setting, and what this scanner got wrong: [evals/blind](evals/blind/README.md).
 
-The scanner as it is in this repo now has precision <!-- eval:blind.current.all.precision:.2f -->0.73<!-- /eval --> and recall <!-- eval:blind.current.all.recall:.2f -->0.62<!-- /eval --> on these programs. Once a rule has been changed with them in view, that figure is no longer a blind one. The table stays the first run, at commit `<!-- eval:blind.scanner_commit -->16b65e2<!-- /eval -->`.
+**Not a blind figure:** after that run, rules were added for the faults that were missed in silence. The scanner as it is in this repo now finds <!-- eval:blind.current.all.found -->23<!-- /eval --> of the <!-- eval:blind.labels -->26<!-- /eval --> faults and reports <!-- eval:blind.current.all.false -->7<!-- /eval --> that are not there (precision <!-- eval:blind.current.all.precision:.2f -->0.77<!-- /eval -->, recall <!-- eval:blind.current.all.recall:.2f -->0.88<!-- /eval -->). These rules were written with the programs in view, so this says nothing about unseen code. The table stays the first run, at commit `<!-- eval:blind.scanner_commit -->16b65e2<!-- /eval -->`.
 
 ### Regression check
 
@@ -122,7 +122,8 @@ agent-capability-scanner graph PATH                             # the capability
 - A request to a fixed address is judged by the named fields the model fills in. When the model picks the address, only the address is judged.
 - The analysis knows common libraries by name. A side effect, a source or a check in a library it does not know is listed in `not_checked` when a tool reaches it, and is missed when the code gives no sign of it.
 - Most projects take seconds. A large one where the same values flow through most of the code can still take minutes.
-- It misses what it has no description of, often without saying so. The [benchmark page](evals/blind/README.md#what-this-scanner-got-wrong) lists what that was on unseen programs: for example database objects of SQLAlchemy, and forms sent to a Starlette app.
+- It misses what it has no description of, often without saying so. On the unseen programs that was the case for <!-- eval:blind.first_run.scanner.missed_in_silence -->7<!-- /eval --> of the <!-- eval:blind.first_run.scanner.all.missed -->10<!-- /eval --> missed faults. Those causes are fixed, and other code will have others. The [benchmark page](evals/blind/README.md#what-this-scanner-got-wrong) lists them.
+- SQLAlchemy is followed for rows of classes in the project, and for tables and statements built in the code. Rows of a class from somewhere else are listed in `not_checked`. What a class shows through its own `__repr__` or `__str__` is not followed.
 - All measured programs are small. Good results on them do not show good results on a large codebase.
 - The stand-in calls one tool per conversation, so the runs do not test what repeated calls could do.
 

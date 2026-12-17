@@ -13,12 +13,13 @@ from __future__ import annotations
 
 import ast
 from collections import defaultdict
-from collections.abc import Hashable, Mapping
+from collections.abc import Hashable, Iterable, Mapping
 from dataclasses import dataclass, field, replace
 from functools import cached_property
 from typing import TYPE_CHECKING
 
 from agent_capability_scanner.core import catalog
+from agent_capability_scanner.core.mapped import MappedClasses
 from agent_capability_scanner.core.names import Names, TooManyNamesError
 from agent_capability_scanner.core.project import FunctionInfo, Module, Project
 from agent_capability_scanner.core.record import (
@@ -33,6 +34,7 @@ from agent_capability_scanner.core.record import (
     Occurrence,
     PersonAsked,
     Record,
+    RecordEvent,
     RegisteredTool,
     RuleEvent,
     SourceEvent,
@@ -45,6 +47,7 @@ from agent_capability_scanner.core.values import (
     ELEMENTS,
     EMPTY,
     KEYS,
+    ROW,
     WRITTEN,
     Atom,
     Cls,
@@ -63,9 +66,11 @@ from agent_capability_scanner.core.values import (
     bind_to,
     constants,
     is_column,
+    is_record,
     union,
     without_columns,
     without_leaks,
+    without_records,
 )
 from agent_capability_scanner.core.watch import Cells, CtxKey, Watch
 
@@ -167,6 +172,7 @@ class Interpreter:
         short_names: bool = False,
     ) -> None:
         self.project = project
+        self.mapped = MappedClasses(project)
         self.names = Names((m.tree for m in project.modules.values()), short=short_names)
         self.redactions = dict(redactions or {})
         self.cleaned = dict(cleaned or {})
@@ -180,6 +186,10 @@ class Interpreter:
         self.params: dict[CtxKey, Cells[str]] = {}
         self.returns: Cells[CtxKey] = Cells()
         self.entry_control: Cells[CtxKey] = Cells()
+        # What each MCP server sets up for its tools (`lifespan=`), and under None that of all
+        # of them. And the servers that a context object comes from, by its place.
+        self.lifespans: Cells[Site | None] = Cells()
+        self.context_servers: Cells[Site] = Cells()
         self.union_env: defaultdict[str, Cells[str]] = defaultdict(Cells)
         # Values a nested function writes with `nonlocal`, by enclosing function.
         self.nonlocal_env: defaultdict[str, Cells[str]] = defaultdict(Cells)
@@ -407,9 +417,12 @@ class Interpreter:
     def attributes(self, frame: Frame, values: Values, name: str, site: Site) -> Values:
         """`name` of every value."""
         kinds = self.heap.sorted(values)
-        parts = [self.heap.methods(values, name)]
+        plain = values.difference(kinds.cells) if kinds.cells else values
+        parts = [self.heap.methods(plain, name)]
+        parts += [catalog.cell(self, frame, atom, name, site) for atom in kinds.cells]
+        parts += [catalog.row_attribute(self, frame, atom, name, site) for atom in kinds.rows]
         parts += [self.member(frame, atom, name, site) for atom in kinds.taints]
-        parts += [self.outside_attribute(atom, name) for atom in kinds.insts]
+        parts += [self.outside_attribute(frame, atom, name, site) for atom in kinds.insts]
         parts += [self.named_attribute(frame, atom, name, site) for atom in kinds.named]
         for cls, objects in kinds.objects.items():
             parts += self.object_attribute(frame, values, cls, objects, name, site)
@@ -452,7 +465,39 @@ class Interpreter:
             )
         return found
 
-    def outside_attribute(self, atom: Inst, name: str) -> Values:
+    def enter(self, frame: Frame, values: Values) -> Values:
+        """What `with value as name` gives to the block."""
+        found: set[Atom] = set()
+        for atom in values:
+            if isinstance(atom, Obj):
+                methods = self.class_attribute(atom.cls, "__enter__", atom)
+                methods |= self.class_attribute(atom.cls, "__aenter__", atom)
+                if methods:
+                    found |= self.call(frame, methods, Args(), None, atom.site)
+                    continue
+            if isinstance(atom, ListV) and atom.site.tag == "yield":
+                # `@contextmanager`: the block gets what the function yields.
+                found |= self.heap.iterate(frozenset({atom}))
+                continue
+            found.add(atom)
+        return frozenset(found)
+
+    def start_server(self, server: Site, kept: Values) -> None:
+        """Remember what an MCP server keeps for its tools while it runs."""
+        self.watch.grow(self.lifespans, server, kept)
+        self.watch.grow(self.lifespans, None, kept)
+
+    def kept_by_server(self, context: Site) -> Values:
+        """What the server behind a context object keeps. Without a known server: any of them."""
+        servers = self.watch.get(self.context_servers, context) or EMPTY
+        places: list[Site | None] = [a.site for a in servers if isinstance(a, Inst)]
+        places = places or [None]
+        return union(*(self.watch.get(self.lifespans, place) or EMPTY for place in places))
+
+    def outside_attribute(self, frame: Frame, atom: Inst, name: str, site: Site) -> Values:
+        if atom.kind == catalog.MCP_CONTEXT and name == "lifespan_context":
+            self.record.kept_reads.setdefault((site, frame.key), set()).add(atom.site)
+            return self.kept_by_server(atom.site)
         if atom.kind == catalog.PATH and name in ("name", "stem"):
             # The last part of a path cannot lead out of the folder it is joined to.
             return bind_to(self.deep(frozenset({atom})), "folder")
@@ -469,7 +514,12 @@ class Interpreter:
                 return handled
             return frozenset({Ext(self.names.attribute(atom.path, name))})
         if isinstance(atom, Cls):
+            column = catalog.class_column(self, atom.qual, name)
+            if column:
+                return column
             own = self.class_attribute(atom.qual, name, None)
+            if not own and name == "query":
+                return catalog.class_query(self, frame, atom, site)
             if not own and catalog.is_class_method(name) and self.fields_of(atom.qual):
                 return frozenset({Meth(atom, name)})
             return own
@@ -486,6 +536,7 @@ class Interpreter:
         if atom.kind == "model":
             return frozenset({replace(atom, part=field_of(atom.part, name, f".{name}"))})
         if is_column(atom):
+            self.field_leak(frame, frozenset({atom}), name, site)
             return EMPTY
         return frozenset({atom}) | self.field_leak(frame, frozenset({atom}), name, site)
 
@@ -515,9 +566,33 @@ class Interpreter:
     def field_leak(self, frame: Frame, values: Values, name: str, site: Site) -> Values:
         """A personal or secret field read from source data, judged by the field's name."""
         kind = field_kind(name)
-        if kind is None or not any(isinstance(a, Taint) and a.kind == "source" for a in values):
+        marks = [a for a in values if isinstance(a, Taint) and a.kind in ("source", "record")]
+        if kind is None or not marks:
             return EMPTY
-        return frozenset({self.leak(frame, kind, site, name, "field")})
+        leak = self.leak(frame, kind, site, name, "field")
+        self.has_field(marks, name, leak)
+        return frozenset({leak})
+
+    def has_field(self, marks: Iterable[Atom], name: str, leak: Taint) -> None:
+        for atom in marks:
+            if isinstance(atom, Taint) and is_record(atom):
+                self.record.records[atom.node].fields.setdefault(name, set()).add(leak.node)
+
+    def replaces(self, values: Values, names: Iterable[str]) -> None:
+        """`del data["email"]`, `data["email"] = "***"`: the record may not hold it any more."""
+        for atom in values:
+            if isinstance(atom, Taint) and is_record(atom):
+                self.record.records[atom.node].replaced.update(names)
+
+    def whole(self, frame: Frame, site: Site, values: Values) -> Values:
+        """A mark for outside data that is read as one record, to put beside the data."""
+        sources = {a.node for a in values if isinstance(a, Taint) and a.kind == "source"}
+        if not sources:
+            return EMPTY
+        node = site.node_id("record")
+        event = self.record.records.setdefault(node, RecordEvent(node, site, frame.display))
+        event.sources.update(sources)
+        return frozenset({Taint("record", node, bound=ROW)})
 
     def call_function(
         self,
@@ -631,8 +706,10 @@ class Interpreter:
                 sources = sources or (isinstance(atom, Taint) and atom.kind == "source")
         kind = field_kind(name)
         if sources and kind is not None:
-            found.add(self._leak(kind, info.site, name, "field", info.display))
-        return frozenset(found)
+            leak = self._leak(kind, info.site, name, "field", info.display)
+            self.has_field(values, name, leak)
+            found.add(leak)
+        return without_records(frozenset(found))
 
     def instantiate(self, frame: Frame, cls: Cls, args: Args, site: Site) -> Values:
         obj = Obj(cls.qual, site)
@@ -711,7 +788,7 @@ class Interpreter:
         for decorator in info.node.decorator_list:
             name = decorator.id if isinstance(decorator, ast.Name) else ""
             name = decorator.attr if isinstance(decorator, ast.Attribute) else name
-            if name in ("property", "cached_property"):
+            if name in ("property", "cached_property", "hybrid_property"):
                 return True
         return False
 
@@ -850,6 +927,14 @@ class Interpreter:
     def seed(self, ctx_id: str, impl: Func, tag: str = TOOL) -> None:
         self.seed_with(impl, Taint("model", ctx_id), tag)
 
+    def started(self, impl: Func, name: str, values: Values) -> None:
+        """Run `impl` as a cloud does: one parameter holds the event, the rest is not known."""
+        key: CtxKey = (impl.qual, None, "event")
+        self.ensure(key)
+        self.called.add(impl.qual)
+        self.watch.grow(self.params[key], name, values)
+        self.watch.grow(self.entry_control, key, without_records(values))
+
     def seed_with(self, impl: Func, atom: Taint, tag: str) -> None:
         """Run `impl` as a framework would: every parameter holds `atom`."""
         info = self.project.functions.get(impl.qual)
@@ -879,6 +964,10 @@ class Interpreter:
         )
         tool.offered_by.add(ctx_id)
         self.seed(ctx_id, impl)
+
+    def open_point(self, frame: Frame, site: Site, label: str, reason: str) -> None:
+        """Something that is not known so far. An empty reason says that it is known now."""
+        self.keep_last(self.record.open_points, (site, label, frame.key), reason)
 
     def not_checked(self, frame: Frame, site: Site, reason: str) -> None:
         self.record.not_checked.setdefault((site, reason), set()).add(frame.key)

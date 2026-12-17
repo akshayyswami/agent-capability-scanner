@@ -17,7 +17,7 @@ from dataclasses import dataclass, field
 from typing import TYPE_CHECKING, Any
 
 from agent_capability_scanner.core.project import Skipped
-from agent_capability_scanner.core.record import ROOT, EffectEvent, SourceEvent
+from agent_capability_scanner.core.record import ROOT, ROWS_OF, EffectEvent, SourceEvent
 from agent_capability_scanner.core.tools import HOSTED_READERS, resolve
 from agent_capability_scanner.core.values import Atom, Func, Site, Taint, model_taints
 from agent_capability_scanner.core.watch import CtxKey
@@ -255,6 +255,19 @@ class GraphBuilder:
         for (site, reason), keys in self.record.not_checked.items():
             if any(self.live(key) for key in keys):
                 self.flag(site, reason)
+        for (site, label, key), reason in self.record.open_points.items():
+            if reason and self.live(key) and (label == ROWS_OF or key[0] in reachable):
+                self.flag(site, reason)
+        for (site, key), contexts in self.record.kept_reads.items():
+            kept = [atom for c in contexts for atom in self.interp.kept_by_server(c)]
+            if self.live(key) and all(isinstance(a, Taint) and a.kind == "outside" for a in kept):
+                packages = sorted({atom.node for atom in kept if isinstance(atom, Taint)})
+                origin = f"it comes from {', '.join(packages)}, which is" if packages else "that is"
+                self.flag(
+                    site,
+                    "a tool uses what its MCP server sets up (lifespan_context);"
+                    f" {origin} not analyzed",
+                )
         for (qual, site), (package, args) in self.record.unknown_calls.items():
             if qual in reachable:
                 self.flag(site, f"a tool calls {package}, which is not analyzed")

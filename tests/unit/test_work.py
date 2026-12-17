@@ -204,6 +204,221 @@ send("PUT", value)
 send("POST", "https://example.com")
 """,
     },
+    "a cloud function that is also called": {
+        **LATE,
+        "app.py": """
+import json, logging
+
+from z1 import value
+
+
+def handler(event, context):
+    order = json.loads(event["body"])
+    logging.info(order)
+    return order["email"]
+
+
+result = handler({"body": value}, None)
+""",
+    },
+    "a record that is passed on before it is read": {
+        **LATE,
+        "app.py": """
+import json, logging
+
+from z1 import value
+
+held = []
+
+
+def show():
+    for record in held:
+        logging.info([record])
+
+
+def read(record):
+    return record["phone"]
+
+
+show()
+held.append([json.loads(value)])
+result = read(held[0][0])
+""",
+    },
+    "a row of a class with a base that is known late": {
+        "app.py": """
+from sqlalchemy.orm import Session, relationship
+from z1 import Base
+
+
+class Reader(Base):
+    loans = relationship("Loan", backref="reader")
+
+
+class Loan(Base):
+    closed = False
+
+
+def change(session: Session):
+    loan = session.query(Loan).filter(Loan.id == input()).first()
+    loan.reader.loans.append(Loan())
+    loan.closed = True
+    return loan.reader
+
+
+result = change(None).name
+""",
+        "z1.py": "from z2 import Base\n",
+        "z2.py": "from sqlalchemy.orm import declarative_base\n\nBase = declarative_base()\n",
+    },
+    "a statement that gets a condition late": {
+        **LATE,
+        "app.py": """
+from sqlalchemy import select, update
+from sqlalchemy.orm import DeclarativeBase, Mapped, sessionmaker
+from z1 import value
+
+
+class Reader(DeclarativeBase):
+    __tablename__ = "readers"
+    phone: Mapped[str]
+
+
+held = []
+session = sessionmaker()()
+
+
+def read():
+    for one in held:
+        found = session.execute(one)
+    return found.mappings().first()["phone"]
+
+
+def write():
+    session.execute(update(Reader).where(Reader.phone == value).values(phone=value))
+
+
+write()
+result = read()
+held.append(select(Reader.phone).where(Reader.phone == value))
+""",
+    },
+    "text and an object that get a value late": {
+        **LATE,
+        "app.py": """
+from sqlalchemy import text
+from sqlalchemy.dialects.postgresql import insert
+from sqlalchemy.orm import DeclarativeBase, Mapped, mapped_column, sessionmaker
+from z1 import value
+
+
+class Reader(DeclarativeBase):
+    __tablename__ = "readers"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    note: Mapped[str]
+
+
+held = []
+session = sessionmaker()()
+
+
+def run():
+    for one in held:
+        found = session.execute(one)
+        session.merge(Reader(id=value, note=value))
+        session.delete(missing)
+        new = insert(Reader).values(id=value, note=value)
+        session.execute(new.on_conflict_do_update(set_={"note": value}))
+    return found.all()
+
+
+result = run()
+held.append(text("SELECT note FROM readers WHERE id = :id").bindparams(id=value))
+missing = session.get(Reader, value)
+""",
+    },
+    "a server that gets what it keeps late": {
+        "app.py": """
+from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
+from z1 import start
+
+server = MCPServer("x", lifespan=start)
+
+
+@server.tool()
+def show(ctx: Context):
+    return ctx.request_context.lifespan_context
+""",
+        "z1.py": "from z2 import start\n",
+        "z2.py": """
+from contextlib import asynccontextmanager
+
+
+@asynccontextmanager
+async def start(server):
+    yield input()
+""",
+    },
+    "a context object that turns out to belong to a server": {
+        "app.py": """
+from mcp.server import MCPServer
+from mcp.server.mcpserver import Context
+from z1 import tools
+
+
+def start(server):
+    yield input()
+
+
+def show(ctx: Context):
+    return ctx.request_context.lifespan_context
+
+
+other = MCPServer("y")
+server = MCPServer("x", lifespan=start)
+tools(other, show)
+""",
+        "z1.py": "from z2 import tools\n",
+        "z2.py": "def tools(server, tool):\n    server.add_tool(tool)\n",
+    },
+    "a route to a class with a handler that is known late": {
+        "app.py": """
+from starlette.routing import Route
+from z1 import Base
+
+
+class Ask(Base):
+    pass
+
+
+Route("/ask", Ask)
+""",
+        "z1.py": "from z2 import Base\n",
+        "z2.py": """
+class Base:
+    async def post(self, request):
+        return await request.json()
+""",
+    },
+    "a background task with a function that is known late": {
+        "app.py": """
+from starlette.background import BackgroundTask, BackgroundTasks
+from starlette.routing import Route
+from z1 import work
+
+
+async def ask(request):
+    tasks = BackgroundTasks()
+    tasks.add_task(work, request.query_params["q"])
+    return BackgroundTask(work, text=tasks)
+
+
+Route("/ask", ask)
+""",
+        "z1.py": "from z2 import work\n",
+        "z2.py": "def work(text):\n    print(text)\n",
+    },
     "a route with two handlers": {
         **LATE,
         "app.py": """
@@ -268,6 +483,7 @@ def state(interp: Interpreter) -> dict[str, Any]:
         "defaults": interp.defaults,
         "heap": interp.heap.cells,
         "once": {"returns": interp.returns, "control": interp.entry_control},
+        "servers": {"keep": interp.lifespans, "of": interp.context_servers},
     }
     found: dict[str, Any] = {
         label: {(key, name): v for key, cells in table.items() for name, v in cells.items() if v}

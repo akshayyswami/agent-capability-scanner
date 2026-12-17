@@ -10,7 +10,16 @@ import sys
 from collections.abc import Iterable
 
 from agent_capability_scanner.core.catalog import builtins as _builtins
-from agent_capability_scanner.core.catalog import people, private, providers, runners, sinks, tables
+from agent_capability_scanner.core.catalog import (
+    orm,
+    people,
+    private,
+    providers,
+    requests,
+    runners,
+    sinks,
+    tables,
+)
 from agent_capability_scanner.core.catalog.base import (
     CallCtx,
     dict_lookup,
@@ -19,6 +28,17 @@ from agent_capability_scanner.core.catalog.base import (
     put_entry,
     starts,
 )
+from agent_capability_scanner.core.catalog.orm import (
+    base_class,
+    cell,
+    class_column,
+    class_query,
+    is_cells,
+    is_row,
+    row_attribute,
+    set_on_row,
+)
+from agent_capability_scanner.core.catalog.people import MCP_CONTEXT
 from agent_capability_scanner.core.catalog.private import (
     ext_item,
     fill_settings,
@@ -27,21 +47,30 @@ from agent_capability_scanner.core.catalog.private import (
     take_out,
 )
 from agent_capability_scanner.core.catalog.providers import chain
+from agent_capability_scanner.core.catalog.requests import WHOLE_RECORD, cloud_function
 from agent_capability_scanner.core.catalog.sinks import FILE_READ, PATH
 from agent_capability_scanner.core.catalog.sql import ONE_ROW, ONE_VALUE, waiting
+from agent_capability_scanner.core.mapped import BASES, SHOWN
 from agent_capability_scanner.core.values import CONTENTS, Atom, Ext, Inst, Site, Values, strings
 
 __all__ = [
     "CONTENTS",
+    "MCP_CONTEXT",
     "ONE_ROW",
     "ONE_VALUE",
     "PATH",
+    "WHOLE_RECORD",
     "CallCtx",
     "annotation_instance",
+    "base_class",
     "call_ext",
     "call_inst",
     "call_method",
+    "cell",
     "chain",
+    "class_column",
+    "class_query",
+    "cloud_function",
     "decorate",
     "dict_lookup",
     "ext_attribute",
@@ -49,19 +78,23 @@ __all__ = [
     "fallback_method",
     "fill_settings",
     "inst_attribute",
+    "is_cells",
     "is_class_method",
     "is_described",
     "is_model_method",
+    "is_row",
     "keeps_text",
     "merge_dicts",
     "put_entry",
+    "row_attribute",
+    "set_on_row",
     "settings_field",
     "take_out",
     "unsupported",
     "waiting",
 ]
 
-_TABLES = (_builtins, sinks, providers, private, people, runners, tables)
+_TABLES = (_builtins, sinks, providers, private, people, runners, tables, requests, orm)
 EXT = {path: handler for table in _TABLES for path, handler in table.EXT.items()}
 INST = {kind: handler for table in _TABLES for kind, handler in table.INST.items()}
 call_method = _builtins.call_method
@@ -167,7 +200,8 @@ ANNOTATED = {
     "smtplib.SMTP": "smtp",
     "mcp.ClientSession": "mcp.client",
     "logging.Logger": private.LOGGER,
-}
+} | dict.fromkeys(runners.BACKGROUND_TASKS, runners.BACKGROUND)
+ANNOTATED |= orm.ANNOTATED
 
 
 def _all_starts(names: Iterable[str]) -> frozenset[str]:
@@ -185,6 +219,9 @@ STARTS = _all_starts(
         "os.environ",
         "streamlit.secrets",
         "flask.globals.request",
+        *BASES,
+        *SHOWN,
+        *orm.FUNCTIONS,
     ]
 )
 # The calls on a client that are told apart by all their names.
@@ -207,6 +244,8 @@ def unsupported(dotted: str) -> str | None:
 
 def call_ext(path: str, ctx: CallCtx) -> Values | None:
     handler = EXT.get(path) or sinks.ext_prefix_handler(path)
+    if handler is None and orm.is_function(path):
+        handler = orm.function
     if handler is not None:
         return handler(ctx)
     if providers.is_chat_class(path):
@@ -242,7 +281,9 @@ def ext_attribute(path: str, name: str, ctx: CallCtx) -> Values | None:
     if path == "sys" and name == "stdin":
         return frozenset({ctx.new(FILE_READ, frozenset({ctx.source("user-input", "sys.stdin")}))})
     if path in ("flask.request", "flask.globals.request"):
-        return frozenset({ctx.source("http-request", f"flask.request.{name}")})
+        data: Values = frozenset({ctx.source("http-request", f"flask.request.{name}")})
+        whole = name in WHOLE_RECORD or name == "values"
+        return data | ctx.interp.whole(ctx.frame, ctx.site, data) if whole else data
     return None
 
 
@@ -292,13 +333,16 @@ def decorate(atom: Ext | Inst, target: Values, ctx: CallCtx) -> Values | None:
         names = strings(heap.get(atom.site, "name"))
         framework = (strings(heap.get(atom.site, "framework")) or ["langchain"])[0]
         return providers.make_tool(ctx, target, names, framework)
-    if atom.kind == providers.WEB_ROUTE and not atom.member:
-        return providers.route(ctx, target)
+    if atom.kind == requests.WEB_ROUTE and not atom.member:
+        return requests.route(ctx, target)
     return None
 
 
 def fallback_method(attr: str, dotted: str, ctx: CallCtx) -> Values | None:
     """A method called on something the analysis could not trace."""
+    rows = orm.untraced(attr, ctx)
+    if rows is not None:
+        return rows
     if attr == "bind_tools":
         return providers.bind_tools(ctx, frozenset())
     logged = private.untraced_log(dotted, ctx)

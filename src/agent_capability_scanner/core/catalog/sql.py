@@ -6,7 +6,13 @@ import re
 from typing import TYPE_CHECKING
 
 from agent_capability_scanner.core.catalog.base import CallCtx
-from agent_capability_scanner.core.sensitive import field_kind
+from agent_capability_scanner.core.sensitive import (
+    LeakKind,
+    field_kind,
+    is_advert,
+    is_pay,
+    is_pay_column,
+)
 from agent_capability_scanner.core.values import (
     EMPTY,
     ROWS,
@@ -32,22 +38,65 @@ PLAIN = re.compile(r"(?:[\w$]+|\"[^\"]+\"|`[^`]+`|\[[^\]]+\])(?:\.(?:[\w$]+|\"[^
 NAMED = re.compile(r".*\bAS\s+[\"`\[]?([\w$]+)[\"`\]]?", re.IGNORECASE | re.DOTALL)
 
 
-def selected_columns(sql: str) -> list[str]:
-    """The names of the result columns, as far as the first SELECT of the text shows them.
+# `p.gross AS before`, `p.gross before`: a column under another name.
+RENAMED = re.compile(rf"({PLAIN.pattern})\s+(?:AS\s+)?([\"`\[]?[\w$]+[\"`\]]?)", re.IGNORECASE)
+# A number about several rows.
+TOTAL = re.compile(r"\s*(?:AVG|SUM|COUNT|MIN|MAX|MEDIAN|STDDEV|PERCENTILE_\w+)\s*\(", re.IGNORECASE)
+TABLE = re.compile(
+    r"(?:\bFROM|\bJOIN|,)\s+([\w$.\"`\[\]]+)(?:\s+(?:AS\s+)?([\w$]+))?", re.IGNORECASE
+)
+
+
+def selected_columns(sql: str) -> list[tuple[str, LeakKind]]:
+    """The personal and secret result columns, as far as the first SELECT of the text shows them.
 
     `SELECT *` names none, and neither does an expression without `AS`.
     """
     match = SELECT.search(sql)
     if match is None:
         return []
-    names = []
+    tables = _tables(sql[match.end(1) :])
+    found = []
     for item in _split(match.group(1)):
+        renamed = RENAMED.fullmatch(item)
         alias = NAMED.fullmatch(item)
-        if alias:
-            names.append(alias.group(1))
-        elif PLAIN.fullmatch(item):
-            names.append(item.split(".")[-1].strip('"`[]'))
-    return names
+        source = renamed.group(1) if renamed else item if PLAIN.fullmatch(item) else ""
+        column = _bare(source)
+        name = _bare(renamed.group(2)) if renamed else alias.group(1) if alias else column
+        owner = source.rpartition(".")[0]
+        owners = [tables[_bare(owner)]] if _bare(owner) in tables else list(tables.values())
+        kinds = [k for table in owners or [""] if (k := column_kind(table, column))]
+        kind = field_kind(name) or (kinds[0] if kinds else None)
+        if is_pay(name) and (TOTAL.match(item) or any(map(is_advert, owners))):
+            kind = None
+        if kind is not None:
+            found.append((name, kind))
+    return found
+
+
+def column_kind(table: str, column: str) -> LeakKind | None:
+    """What a column holds, judged by its own name and that of its table."""
+    if is_pay(column) and is_advert(table):
+        return None
+    return field_kind(column) or ("pii" if is_pay_column(table, column) else None)
+
+
+def _tables(rest: str) -> dict[str, str]:
+    """The tables of a query by the name its columns use for them."""
+    end = re.search(r"\b(?:WHERE|GROUP\s+BY|ORDER\s+BY|HAVING|LIMIT)\b", rest, re.IGNORECASE)
+    found = {}
+    for table, alias in TABLE.findall(rest[: end.start()] if end else rest):
+        name = _bare(table)
+        found[name if not alias or alias.upper() in AFTER_TABLE else alias] = name
+    return found
+
+
+AFTER_TABLE = {"ON", "USING", "JOIN", "LEFT", "RIGHT", "INNER", "OUTER", "FULL", "CROSS", "NATURAL"}
+AFTER_TABLE |= {"UNION", "FETCH", "OFFSET", "FOR", "WINDOW", "AS"}
+
+
+def _bare(name: str) -> str:
+    return name.split(".")[-1].strip('"`[]')
 
 
 def _split(text: str) -> list[str]:
@@ -69,11 +118,9 @@ def column_marks(ctx: CallCtx, sql: Values, cursor: Site) -> Values:
     """
     found: set[Atom] = set()
     for text in strings(sql):
-        for name in selected_columns(text):
-            kind = field_kind(name)
-            if kind is not None:
-                mark = ctx.interp.leak(ctx.frame, kind, ctx.site, name, "field")
-                found.add(Taint(mark.kind, mark.node, bound=ROWS))
+        for name, kind in selected_columns(text):
+            mark = ctx.interp.leak(ctx.frame, kind, ctx.site, name, "field")
+            found.add(Taint(mark.kind, mark.node, bound=ROWS))
     if found:
         ctx.interp.watch.grow(ctx.frame.env, _slot(cursor), found)
     return frozenset(found)

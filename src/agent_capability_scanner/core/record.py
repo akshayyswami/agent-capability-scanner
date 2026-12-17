@@ -31,6 +31,10 @@ from agent_capability_scanner.core.values import (
 from agent_capability_scanner.core.watch import Cells, CtxKey, Watch
 
 ROOT = "entry"
+# What an entry in `Record.open_points` is about: rows of a class that is not known, or a value
+# that is given to the database and is not known.
+ROWS_OF = "rows"
+GIVEN = "given"
 TOOL = "tool"
 # How many values `Heap` remembers something about before it forgets. This only bounds memory.
 MAX_REMEMBERED = 2_000_000
@@ -125,7 +129,7 @@ class Heap:
         parts += [self.one_row(self.get(atom.site, ELEMENTS)) for atom in kinds.lists]
         parts += [self.one_row(self.get(atom.site, KEYS)) for atom in kinds.dicts]
         parts += [self.one_row(self.get(atom.site, CONTENTS)) for atom in kinds.insts]
-        return union(*parts, kinds.insts)
+        return union(*parts, kinds.items)
 
     def one_row(self, values: Values) -> Values:
         return one_row(values) if values and self.sorted(values).columns else values
@@ -273,6 +277,21 @@ class LeakEvent:
 
 
 @dataclass
+class RecordEvent:
+    """A request or a file that the code reads as one record."""
+
+    node: str
+    site: Site
+    function: str
+    # The outside data it was made from.
+    sources: set[str] = field(default_factory=set)
+    # The personal and secret fields the code reads from it: name -> the leaks of those reads.
+    fields: dict[str, set[str]] = field(default_factory=dict)
+    # Fields the code takes out of it or writes over.
+    replaced: set[str] = field(default_factory=set)
+
+
+@dataclass
 class RuleEvent:
     """Text in the code that restricts what a model may do."""
 
@@ -355,9 +374,13 @@ class Record:
     # Calls into packages the catalog does not describe: (function, site) -> (package, args).
     unknown_calls: dict[tuple[str, Site], tuple[str, set[Atom]]] = field(default_factory=dict)
     not_checked: dict[tuple[Site, str], set[CtxKey]] = field(default_factory=dict)
+    # The same for what a later round can still find out: the last evaluation decides.
+    # By place, what it is about, and context.
+    open_points: dict[tuple[Site, str, CtxKey], str] = field(default_factory=dict)
     steps: dict[tuple[CtxKey, CtxKey, Site], Step] = field(default_factory=dict)
     occurrences: dict[tuple[CtxKey, str], Occurrence] = field(default_factory=dict)
     leaks: dict[str, LeakEvent] = field(default_factory=dict)
+    records: dict[str, RecordEvent] = field(default_factory=dict)
     rules: dict[str, RuleEvent] = field(default_factory=dict)
     logs: dict[tuple[Site, CtxKey], LogEvent] = field(default_factory=dict)
     asked: dict[str, PersonAsked] = field(default_factory=dict)
@@ -368,6 +391,8 @@ class Record:
     approved_tools: dict[str, dict[str, Site]] = field(default_factory=dict)
     # Code between a model and its tools that is not read: agent or tool node -> where.
     hooks: dict[str, Site] = field(default_factory=dict)
+    # Where a tool reads what its MCP server keeps, and from which context objects.
+    kept_reads: dict[tuple[Site, CtxKey], set[Site]] = field(default_factory=dict)
     # Branches that run for one tool: (context id, tool name).
     handled: set[tuple[str, str]] = field(default_factory=set)
     # What the code has shown on screen, by calling context and place.

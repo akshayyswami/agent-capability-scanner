@@ -121,6 +121,8 @@ class Taint:
     - `secret`, `pii`, `hostname`, `ip`: a value that should stay out of prompts and logs.
     - `rule`: text that restricts what a model may do, such as "never send mail".
     - `outside`: returned by a package the catalog does not describe.
+    - `record`: all of a request or a file that was read as one record. Taking a field out of
+      it drops the mark. `RecordEvent` has the fields that the code reads from it.
 
     For model output, `part` says which field or argument the value came from: `.name` is an
     attribute, `[name]` a key, and a bare `name` a parameter of a tool. `bound` says what the
@@ -128,7 +130,7 @@ class Taint:
     leak value it says that the value is one column of a `row`, or of each of some `rows`.
     """
 
-    kind: Literal["source", "model", "secret", "pii", "hostname", "ip", "rule", "outside"]
+    kind: Literal["source", "model", "secret", "pii", "hostname", "ip", "rule", "outside", "record"]
     node: str
     part: str = ""
     bound: str = ""
@@ -147,6 +149,15 @@ KEYS = "@keys"
 ELEMENTS = "[]"
 CONTENTS = "~"
 
+# Outside objects that a loop goes through: a loop gives what they hold, not the object itself.
+RESULT = "sqlalchemy.result"
+QUERY = "sqlalchemy.query"
+LOOPED = frozenset({RESULT, QUERY})
+# How the tag of a place starts when a row of a database is there: one that is an object of a
+# project class, and one that is a list of columns.
+ROW_AT = "row|"
+CELLS_AT = "cells|"
+
 
 def union(*parts: Values) -> Values:
     """Join sets. When only one of them holds anything, that set itself is the answer."""
@@ -163,12 +174,15 @@ class Sorted:
     """
 
     __slots__ = (
+        "cells",
         "columns",
         "dicts",
         "insts",
+        "items",
         "lists",
         "named",
         "objects",
+        "rows",
         "sites",
         "taints",
         "texts",
@@ -202,9 +216,16 @@ class Sorted:
         self.lists = tuple(lists)
         self.dicts = tuple(dicts)
         self.insts: frozenset[Inst] = frozenset(insts)
+        # Those that stand for their own elements too.
+        self.items: Values = frozenset(atom for atom in insts if atom.kind not in LOOPED)
         self.named = tuple(named)
         # Objects of the project, by class.
         self.objects = objects
+        # Rows of a database: as a list of columns, and as an object of a class.
+        self.cells = tuple(atom for atom in lists if atom.site.tag.startswith(CELLS_AT))
+        self.rows = tuple(
+            atom for same in objects.values() for atom in same if atom.site.tag.startswith(ROW_AT)
+        )
         # Where the heap keeps what these values hold.
         held: list[ListV | DictV | Inst | Obj] = [*lists, *dicts, *insts]
         for same in objects.values():
@@ -241,7 +262,17 @@ def leaks(values: Values) -> Values:
 
 
 def without_leaks(values: Values) -> Values:
-    return values - leaks(values)
+    marks = {a for a in values if isinstance(a, Taint) and (a.kind in LEAK_KINDS or is_record(a))}
+    return values - marks if marks else values
+
+
+def is_record(atom: Atom) -> bool:
+    return isinstance(atom, Taint) and atom.kind == "record"
+
+
+def without_records(values: Values) -> Values:
+    marks = {a for a in values if isinstance(a, Taint) and a.kind == "record"}
+    return values - marks if marks else values
 
 
 def model_taints(values: Values) -> frozenset[str]:
@@ -262,9 +293,14 @@ def is_column(atom: Atom) -> bool:
 
 
 def one_row(values: Values) -> Values:
-    """Some rows become one of them: `rows[0]`, or `for row in rows`."""
+    """Some rows become one of them: `rows[0]`, or `for row in rows`.
+
+    Going through a record gives the names of its fields, or the records in it.
+    """
     return frozenset(
-        replace(a, bound=ROW) if isinstance(a, Taint) and a.bound == ROWS else a for a in values
+        replace(a, bound=ROW) if isinstance(a, Taint) and a.bound == ROWS else a
+        for a in values
+        if not is_record(a)
     )
 
 

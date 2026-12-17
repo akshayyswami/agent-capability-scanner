@@ -33,9 +33,11 @@ from agent_capability_scanner.core.values import (
     Str,
     Values,
     is_column,
+    is_record,
     strings,
     union,
     without_columns,
+    without_records,
 )
 
 EXT: dict[str, ExtHandler] = {}
@@ -58,7 +60,7 @@ MAX_PARTS = 8
 def _collect(ctx: CallCtx) -> Values:
     given = ctx.arg(0, "iterable")
     made = new_list(ctx.interp, ctx.site, without_columns(ctx.interp.heap.iterate(given)))
-    return made | {a for a in given if is_column(a)}
+    return made | {a for a in given if is_column(a) and not is_record(a)}
 
 
 @register(EXT, "builtins.dict", "collections.OrderedDict")
@@ -279,7 +281,17 @@ def _call_in_any_order(parts: list[Inst], ctx: CallCtx) -> Values:
 INST[PARTIAL] = _call_partial
 
 
-@register(EXT, "builtins.setattr", "builtins.delattr", "builtins.id")
+@register(EXT, "builtins.setattr")
+def _setattr(ctx: CallCtx) -> Values:
+    from agent_capability_scanner.core.catalog.orm import is_row, set_on_row
+
+    for atom in ctx.arg(0, "obj"):
+        if isinstance(atom, Obj) and is_row(atom):
+            set_on_row(ctx, atom, ctx.arg(1, "name"), ctx.arg(2, "value"))
+    return EMPTY
+
+
+@register(EXT, "builtins.delattr", "builtins.id")
 def _nothing(ctx: CallCtx) -> Values:
     return EMPTY
 
@@ -295,7 +307,8 @@ def call_method(meth: Meth, ctx: CallCtx) -> Values:
         return _model_method(receiver, name, ctx)
     if isinstance(receiver, Cls):
         return _class_method(receiver, name, ctx)
-    return ctx.everything()
+    # `", ".join(record)` has the names of its fields.
+    return without_records(ctx.everything()) if name == "join" else ctx.everything()
 
 
 # What pydantic models, dataclasses and named tuples can do without any code in the project.
@@ -335,11 +348,15 @@ def _class_method(receiver: Cls, name: str, ctx: CallCtx) -> Values:
 @register(EXT, "dataclasses.asdict", "builtins.vars")
 def _as_dict(ctx: CallCtx) -> Values:
     """Every field of an object by its name, as `model_dump` gives them."""
+    from agent_capability_scanner.core.catalog.orm import every_column, is_row
+
     given = ctx.arg(0, "obj")
     objects = [a for a in sorted(given, key=repr) if isinstance(a, Obj)]
     found = set(ctx.deep(given - frozenset(objects)))
     for atom in objects:
         found |= _model_method(atom, "model_dump", ctx)
+        if is_row(atom):
+            found |= every_column(ctx.interp, ctx.frame, atom, ctx.site)
     return frozenset(found)
 
 
@@ -378,7 +395,12 @@ SHIFTING |= {"extendleft"}
 
 
 def _list_method(receiver: ListV, name: str, ctx: CallCtx) -> Values:
+    from agent_capability_scanner.core.catalog.orm import ROW_AS_A_WHOLE, change_list
+
     heap = ctx.interp.heap
+    change_list(ctx, receiver, name)
+    if name in ROW_AS_A_WHOLE:
+        return frozenset({receiver})
     if name in SHIFTING:
         _forget_positions(receiver, ctx)
     if name in ("append", "add", "appendleft"):

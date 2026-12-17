@@ -80,6 +80,7 @@ class Definition:
 class Flow:
     """The conditions of one function or module body."""
 
+    # At each call, and at each attribute that is set: `loan.closed = True` can change a database.
     calls: dict[tuple[int, int], Conds] = field(default_factory=dict)
     exits: list[Exit] = field(default_factory=list)
     names: dict[str, list[Definition]] = field(default_factory=dict)
@@ -286,6 +287,8 @@ class _Reader:
                 self.flow.names.setdefault(node.id, []).append(Definition(None, conds))
             elif isinstance(node, ast.Call):
                 self.expr(node, conds)
+            elif isinstance(node, ast.Attribute) and isinstance(node.ctx, ast.Store):
+                self.flow.calls[(node.lineno, node.col_offset)] = conds
 
     # Expressions. Each returns the conditions that hold once it has been evaluated.
 

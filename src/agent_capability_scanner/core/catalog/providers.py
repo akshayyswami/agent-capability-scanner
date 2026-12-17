@@ -13,6 +13,7 @@ from agent_capability_scanner.core.catalog.base import (
     register,
     tagged,
 )
+from agent_capability_scanner.core.catalog.people import MCP_CONTEXT
 from agent_capability_scanner.core.record import GraphBranch, GraphFlow, GraphNode
 from agent_capability_scanner.core.values import (
     ANY_KEY,
@@ -51,8 +52,6 @@ SEND = "langgraph.types.Send"
 SERVER = "mcp.server"
 MCP_DECORATOR = "mcp.decorator"
 APPROVALS = "langchain.agents.middleware.approvals"
-WEB_APP = "web.app"
-WEB_ROUTE = "web.route"
 
 OPENAI_CLIENTS = {
     "openai.OpenAI",
@@ -158,8 +157,6 @@ ANTHROPIC_TOOL_DECORATORS = {
     "anthropic.beta_async_tool",
     "anthropic.lib.tools.beta_tool",
 }
-WEB_APPS = {"fastapi.FastAPI", "fastapi.APIRouter", "flask.Flask", "flask.Blueprint"}
-ROUTE_METHODS = {"get", "post", "put", "patch", "delete", "route", "api_route", "websocket"}
 
 
 def model_call(ctx: CallCtx, api: str, provider: str, extra_inputs: Values = EMPTY) -> Values:
@@ -693,7 +690,19 @@ def _server(ctx: CallCtx) -> Values:
     context = ctx.interp.context(ctx.frame, ctx.site, "mcp.server", "mcp")
     # Text the server gives its clients about how to use it.
     context.inputs.update(ctx.args.kw.get("instructions", EMPTY))
-    return frozenset({ctx.new(SERVER)})
+    server = ctx.new(SERVER)
+    _start(ctx, server, ctx.args.kw.get("lifespan", EMPTY))
+    return frozenset({server})
+
+
+def _start(ctx: CallCtx, server: Inst, lifespan: Values) -> None:
+    """`lifespan=`: the server enters it once. Its tools get what it yields from their context."""
+    from agent_capability_scanner.core.interpreter import Args
+
+    if lifespan:
+        place = tagged(ctx.site, "lifespan")
+        made = ctx.interp.call(ctx.frame, lifespan, Args((frozenset({server}),)), None, place)
+        ctx.interp.start_server(server.site, ctx.interp.enter(ctx.frame, made))
 
 
 @register(EXT, *LOW_LEVEL_SERVERS)
@@ -716,10 +725,18 @@ def _server_method(inst: Inst, ctx: CallCtx) -> Values | None:
         return frozenset({made})
     if name == "add_tool":
         return register_mcp(ctx, inst.site, "tool", ctx.strings(1, "name"), ctx.arg(0, "fn"))
+    if name == "get_context":
+        _belongs_to(ctx, ctx.site, inst.site)
+        return frozenset({ctx.new(MCP_CONTEXT)})
     return EMPTY
 
 
 INST[SERVER] = _server_method
+
+
+def _belongs_to(ctx: CallCtx, context: Site, server: Site) -> None:
+    interp = ctx.interp
+    interp.watch.grow(interp.context_servers, context, frozenset({Inst(SERVER, server)}))
 
 
 def register_mcp(ctx: CallCtx, server: Site, kind: str, names: list[str], target: Values) -> Values:
@@ -731,6 +748,10 @@ def register_mcp(ctx: CallCtx, server: Site, kind: str, names: list[str], target
         info = ctx.interp.project.functions.get(atom.qual)
         if info is None:
             continue
+        for param in info.params():
+            # Where `annotate_parameters` puts the context object of `ctx: Context`.
+            place = Site(info.file, param.lineno, param.col_offset, "annotation")
+            _belongs_to(ctx, place, server)
         if kind == "tool":
             for name in names or [info.name]:
                 ctx.interp.register(info.site, name, "mcp", atom, ctx_id)
@@ -738,32 +759,4 @@ def register_mcp(ctx: CallCtx, server: Site, kind: str, names: list[str], target
             ctx.interp.seed(ctx_id, atom, tag="mcp-input")
             if context is not None:
                 context.input_functions.add(atom.qual)
-    return target
-
-
-# Web routes -----------------------------------------------------------------------------
-
-
-@register(EXT, *WEB_APPS)
-def _web_app(ctx: CallCtx) -> Values:
-    return frozenset({ctx.new(WEB_APP)})
-
-
-def _web_method(inst: Inst, ctx: CallCtx) -> Values | None:
-    if method(inst) in ROUTE_METHODS:
-        return frozenset({ctx.new(WEB_ROUTE)})
-    return None
-
-
-INST[WEB_APP] = _web_method
-
-
-def route(ctx: CallCtx, target: Values) -> Values:
-    """The parameters of a web route come from whoever sends the request."""
-    for atom in target:
-        info = ctx.interp.project.functions.get(atom.qual) if isinstance(atom, Func) else None
-        if isinstance(atom, Func) and info is not None and info.params():
-            taint = ctx.interp.source(ctx.frame, ctx.site, "http-request", "route parameters")
-            ctx.interp.reads_for(taint, info.display)
-            ctx.interp.seed_with(atom, taint, "route")
     return target

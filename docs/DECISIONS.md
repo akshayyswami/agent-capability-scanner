@@ -2,6 +2,26 @@
 
 One entry per decision that changes architecture or scope. Newest first.
 
+## 2026-12-16: Faults missed in silence are fixed first, as general rules
+
+- **Decision:** of what the first run on the blind set got wrong, the causes of the silent misses are fixed first. Each fix is a rule about an SDK, a framework or a kind of data, and has tests on other programs with a safe variant of each. False findings and misses that have a `not_checked` entry stay as they are for now. The quoted figure stays the first run. The figure of the current scanner is shown next to it and called not blind.
+- **Why:** a miss in silence is the worst answer this tool can give, because nobody knows where to look. A rule for one program would raise the figure and find nothing in other code.
+- **Alternatives:** leave the scanner as it was at the first run until there is a new set (the causes are known, and people who use it would run into them). Quote the new figure in the table (it says nothing about unseen code).
+- **Consequence:** the next figure for unseen code needs a new set.
+
+## 2026-12-16: A row of SQLAlchemy is an object, and setting its attribute is a write
+
+- **Decision:** `get`, `query` and `select` give objects of the project's own class. Each one knows the source it was read from and what picked it: the key or the conditions. Setting an attribute of such an object counts as an `UPDATE` at that line, with what picked the row as its target. Objects behind a relation belong to the same row. A check on a column of a row is judged like a check on a row of plain SQL. If the class is not in the project, the output says that these rows are not checked.
+- **Why:** this is where SQLAlchemy differs from SQL text. The line that changes the database has no call and no SQL, and the same object carries personal columns into prompts and logs.
+- **Alternatives:** count `session.commit()` as the write (one commit covers many changes, and the finding would not show what is changed). List every use of SQLAlchemy as not checked (honest, but many Python projects that have a database use it).
+- **Consequence:** a program that sets an attribute and never commits gets a finding, too.
+
+## 2026-12-16: A whole request counts as the fields the code reads from it
+
+- **Decision:** a request that ends up in a log or a prompt in one piece is reported as a leak if the code reads a personal or secret field from that same request somewhere. It is listed as not checked if the code also takes that field out, because which comes first is not followed, and if a request goes into a log and the code reads no such field from it.
+- **Why:** the syntax does not show what is in a request. The fields that the code itself asks for are the evidence there is.
+- **Alternatives:** report every request in a log (most have nothing personal in them). Report none (the first run missed such a leak in silence).
+
 ## 2026-12-15: A first run is stored as raw findings and scored again every time
 
 - **Decision:** accuracy on unseen code is measured on a set of programs that was fixed, with its labels, before any scanner read it (`evals/blind/`). The first run is recorded as raw findings, with the commit and source tree of the scanner. `make check` scores that record again, takes the recorded source out of git, runs it and compares, and fails if a program, a label or the rule mapping has changed. The figure of the current scanner is measured next to it and has a label of its own. It must not fall below the first run.

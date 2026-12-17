@@ -55,6 +55,7 @@ ORIGINS = {
     "text": "is written in the code",
     "call": "is read from a secret store or a person",
     "field": "is read from a record",
+    "record": "is a field of the record that is read here",
 }
 
 
@@ -253,12 +254,7 @@ class Report:
         names = ", ".join(sorted({origin.label for origin in origins}))
         where = "a prompt" if sink == "prompt" else "a log"
         if leak.unclear:
-            self._unclear(
-                leak.site.file,
-                leak.site.line,
-                f"{names} reaches this log; a log filter or formatter in the project may take it"
-                " out, which is not checked",
-            )
+            self._unclear(leak.site.file, leak.site.line, leak.unclear.format(names=names))
             return
         first = origins[0]
         path = [_hop(first.site.file, first.site.line, f"{first.label} {ORIGINS[first.origin]}")]

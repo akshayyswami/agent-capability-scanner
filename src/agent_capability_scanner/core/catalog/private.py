@@ -367,10 +367,24 @@ def untraced_log(dotted: str, ctx: CallCtx) -> Values | None:
     "builtins.hasattr",
     "builtins.any",
     "builtins.all",
-    "builtins.int",
-    "builtins.float",
     "hmac.compare_digest",
     "secrets.compare_digest",
 )
 def _answer(ctx: CallCtx) -> Values:
     return without_leaks(ctx.everything())
+
+
+@register(
+    EXT, "builtins.int", "builtins.float", "builtins.round", "builtins.abs", "decimal.Decimal"
+)
+def _number(ctx: CallCtx) -> Values:
+    """A phone number or somebody's pay is still there as a number. A key or a host is not."""
+    every = ctx.everything()
+    return without_leaks(every) | {a for a in every if isinstance(a, Taint) and a.kind == "pii"}
+
+
+@register(EXT, "builtins.sum")
+def _sum(ctx: CallCtx) -> Values:
+    """A total does not show what went into it. `sum(lists, [])` joins lists instead."""
+    joins = ctx.has(1, "start")
+    return ctx.everything() if joins else without_leaks(ctx.everything())

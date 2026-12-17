@@ -40,6 +40,7 @@ from agent_capability_scanner.core.values import (
     union,
     without_columns,
     without_leaks,
+    without_records,
 )
 
 if TYPE_CHECKING:
@@ -292,6 +293,9 @@ class Expressions:
         for atom in values:
             if isinstance(atom, DictV):
                 found |= self.dict_lookup(atom, key, node)
+            elif isinstance(atom, ListV) and names and catalog.is_cells(atom):
+                for name in names:
+                    found |= catalog.cell(self.interp, self.frame, atom, name, self.site(node))
             elif isinstance(atom, ListV):
                 cell = self.heap.get(atom.site, f"i:{index}") if isinstance(index, int) else EMPTY
                 found |= cell or self.heap.get(atom.site, ELEMENTS)
@@ -477,8 +481,14 @@ class Expressions:
         if name in ("get", "pop") and args.pos:
             # Which entry is read depends on the key. What it holds does not.
             rest = frozenset(atom for values in args.pos[1:] for atom in values)
+            if name == "pop":
+                self.interp.replaces(data, constants(args.pos[0]))
             return self.item(data, constants(args.pos[0]), site) | rest
         passed = self.deep(args.all())
+        if name in catalog.WHOLE_RECORD:
+            return data | passed | self.interp.whole(self.frame, site, data)
+        if name == "keys":
+            return without_records(data)
         if name in catalog.ONE_ROW:
             data = one_row(data)
         elif name in catalog.ONE_VALUE:
@@ -537,7 +547,7 @@ class Expressions:
             self.store(target.id, values)
         elif isinstance(target, ast.Attribute):
             for atom in self.ev(target.value):
-                self.set_attribute(atom, target.attr, values)
+                self.set_attribute(atom, target.attr, values, self.site(target))
         elif isinstance(target, ast.Subscript):
             key = EMPTY if isinstance(target.slice, ast.Slice) else self.ev(target.slice)
             for atom in self.ev(target.value):
@@ -554,13 +564,18 @@ class Expressions:
                     # The headers of a mail message: who it goes to is one of them.
                     for name in constants(key):
                         self.interp.heap_add(atom.site, f"k:{name.lower()}", values)
+                elif isinstance(atom, Taint):
+                    self.interp.replaces(frozenset({atom}), constants(key))
         elif isinstance(target, ast.Tuple | ast.List):
             self.unpack(target, values)
         elif isinstance(target, ast.Starred):
             self.assign(target.value, values)
 
-    def set_attribute(self, atom: Atom, name: str, values: Values) -> None:
+    def set_attribute(self, atom: Atom, name: str, values: Values, site: Site) -> None:
         if isinstance(atom, Obj):
+            if catalog.is_row(atom):
+                ctx = catalog.CallCtx(self.interp, self.frame, None, site, Args())
+                catalog.set_on_row(ctx, atom, frozenset({Str(name)}), values)
             self.interp.heap_add(atom.site, f"a:{name}", values)
         elif isinstance(atom, Inst):
             self.interp.heap_add(atom.site, CONTENTS, self.deep(values))

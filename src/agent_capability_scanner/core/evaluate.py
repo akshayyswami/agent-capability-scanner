@@ -27,6 +27,7 @@ from agent_capability_scanner.core.values import (
     Obj,
     Site,
     Values,
+    constants,
     model_taints,
 )
 
@@ -94,7 +95,7 @@ class Walker(Expressions):
                 for atom in self.ev(node):
                     if isinstance(atom, Ext):
                         made = catalog.annotation_instance(atom.path, site)
-                        if made is not None:
+                        if made is not None and not self.has_context(arg.arg, made):
                             found.add(made)
                     elif isinstance(atom, Cls):
                         given = Obj(atom.qual, site)
@@ -102,6 +103,16 @@ class Walker(Expressions):
                         found.add(given)
             if found:
                 self.store(arg.arg, frozenset(found))
+
+    def has_context(self, name: str, made: Atom) -> bool:
+        """Whether the caller already gives this parameter the context object of a server."""
+        given = self.watch.get(self.interp.params[self.frame.key], name) or EMPTY
+        kind = catalog.MCP_CONTEXT
+        return (
+            isinstance(made, Inst)
+            and made.kind == kind
+            and any(isinstance(atom, Inst) and atom.kind == kind for atom in given)
+        )
 
     # Blocks -----------------------------------------------------------------------------
 
@@ -144,7 +155,7 @@ class Walker(Expressions):
             self.under(self.deep(self.ev(stmt.test)), [stmt.body, stmt.orelse])
         elif isinstance(stmt, ast.With | ast.AsyncWith):
             for item in stmt.items:
-                values = self.enter(self.ev(item.context_expr))
+                values = self.interp.enter(self.frame, self.ev(item.context_expr))
                 if item.optional_vars is not None:
                     self.assign(item.optional_vars, values)
             self.exec_block(stmt.body)
@@ -168,6 +179,10 @@ class Walker(Expressions):
             self.ev(stmt.test)
         elif isinstance(stmt, ast.Match):
             self.exec_match(stmt)
+        elif isinstance(stmt, ast.Delete):
+            for target in stmt.targets:
+                if isinstance(target, ast.Subscript):
+                    self.interp.replaces(self.ev(target.value), constants(self.ev(target.slice)))
         return None
 
     def under(self, control: Values, blocks: list[list[ast.stmt]]) -> None:
@@ -238,22 +253,6 @@ class Walker(Expressions):
                 self.interp.heap_add(atom.site, ELEMENTS, self.heap.iterate(values))
         self.assign(stmt.target, self.binop(current, values, stmt.op, stmt))
 
-    def enter(self, values: Values) -> Values:
-        found: set[Atom] = set()
-        for atom in values:
-            if isinstance(atom, Obj):
-                methods = self.interp.class_attribute(atom.cls, "__enter__", atom)
-                methods |= self.interp.class_attribute(atom.cls, "__aenter__", atom)
-                if methods:
-                    found |= self.interp.call(self.frame, methods, Args(), None, atom.site)
-                    continue
-            if isinstance(atom, ListV) and atom.site.tag == "yield":
-                # `@contextmanager`: the block gets what the function yields.
-                found |= self.heap.iterate(frozenset({atom}))
-                continue
-            found.add(atom)
-        return frozenset(found)
-
     # Definitions ------------------------------------------------------------------------
 
     def define_function(self, stmt: ast.FunctionDef | ast.AsyncFunctionDef) -> None:
@@ -264,6 +263,9 @@ class Walker(Expressions):
         for decorator in reversed(stmt.decorator_list):
             values = self.decorate(decorator, values, stmt)
         self.store(stmt.name, values)
+        if self.frame.info is None and not self.frame.class_envs:
+            ctx = catalog.CallCtx(self.interp, self.frame, None, self.site(stmt), Args())
+            catalog.cloud_function(ctx, Func(qual))
 
     def decorate(self, decorator: ast.expr, target: Values, stmt: ast.stmt) -> Values:
         found = self.ev(decorator)
@@ -310,6 +312,8 @@ class Walker(Expressions):
                     bases.append(atom.qual)
                 elif isinstance(atom, Ext):
                     external.add(atom.path)
+                elif isinstance(atom, Inst) and (path := catalog.base_class(atom)):
+                    external.add(path)
         if self.project.base_quals.get(qual) != tuple(bases):
             self.project.base_quals[qual] = tuple(bases)
             self.interp.new_bases(qual)

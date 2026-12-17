@@ -108,7 +108,33 @@ PII_ENDINGS = (
     "diagnosis",
     "medical record number",
 )
+# What somebody earns.
+PAY_ENDINGS = (
+    "salary",
+    "salaries",
+    "wage",
+    "wages",
+    "payslip",
+    "gross pay",
+    "net pay",
+    "base pay",
+    "take home pay",
+    "hourly pay",
+    "monthly pay",
+    "annual pay",
+)
+# Words that make it a number about many people, or a limit.
+NOT_ONE_PERSON = {"min", "max", "minimum", "maximum", "avg", "average", "mean", "median"}
+NOT_ONE_PERSON |= {"range", "band", "budget", "offered", "advertised"}
+# Where pay is what an advert offers, not what somebody gets.
+ADVERTS = {"job", "jobs", "posting", "postings", "vacancy", "vacancies", "opening", "openings"}
+ADVERTS |= {"listing", "listings", "advert", "adverts"}
+# Tables whose amounts are somebody's pay, and what such an amount is called there.
+PAY_TABLES = {"payslip", "payslips", "payroll", "payrolls", "salary", "salaries", "wage", "wages"}
+PAY_AMOUNTS = {"amount", "gross", "net", "bonus", "commission", "base", "deductions"}
 HOST_ENDINGS = ("host", "hostname", "host name", "fqdn")
+# Names that cloud providers give to the internal name of a machine.
+INTERNAL_NAMES = ("private dns name", "internal dns name")
 IP_ENDINGS = ("ip", "ip address", "ip addr", "ipaddr", "ipaddress")
 
 
@@ -143,11 +169,27 @@ def env_kind(name: str) -> LeakKind | None:
     return None
 
 
+def is_pay(name: str) -> bool:
+    """Whether a field of this name holds what one person earns."""
+    parts = words(name)
+    return _ends(" ".join(parts), PAY_ENDINGS) and not (NOT_ONE_PERSON | ADVERTS) & set(parts)
+
+
+def is_advert(name: str) -> bool:
+    return bool(ADVERTS & set(words(name)))
+
+
+def is_pay_column(table: str, column: str) -> bool:
+    """`net` is a word for many things. In a table of payslips it is pay."""
+    return bool(PAY_TABLES & set(words(table)) and PAY_AMOUNTS & set(words(column)))
+
+
 @lru_cache(maxsize=4096)
 def field_kind(name: str) -> LeakKind | None:
     """What a field of a record, a row or a request of this name holds."""
-    text = " ".join(words(name))
-    if _ends(text, PII_ENDINGS):
+    parts = words(name)
+    text = " ".join(parts)
+    if _ends(text, PII_ENDINGS) or is_pay(name):
         return "pii"
     if _ends(text, SECRET_ENDINGS) and not _ends(text, NOT_SECRET):
         return "secret"
@@ -155,7 +197,9 @@ def field_kind(name: str) -> LeakKind | None:
         return "ip"
     if text in ("hostname", "host name", "internal host", "internal hostname"):
         return "hostname"
-    return None
+    if _ends(text, ("fqdn",)) and not {"public", "external"} & set(parts):
+        return "hostname"
+    return "hostname" if _ends(text, INTERNAL_NAMES) else None
 
 
 # Text written in the code ---------------------------------------------------------------

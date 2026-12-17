@@ -4,63 +4,63 @@
     "clean": 20,
     "current": {
       "action": {
-        "f1": 0.64,
-        "false": 4,
-        "found": 8,
-        "missed": 5,
+        "f1": 0.7142857142857143,
+        "false": 5,
+        "found": 10,
+        "missed": 3,
         "precision": 0.6666666666666666,
-        "recall": 0.6153846153846154
+        "recall": 0.7692307692307693
       },
       "all": {
-        "f1": 0.6666666666666666,
-        "false": 6,
-        "found": 16,
-        "missed": 10,
-        "precision": 0.7272727272727273,
-        "recall": 0.6153846153846154
+        "f1": 0.8214285714285714,
+        "false": 7,
+        "found": 23,
+        "missed": 3,
+        "precision": 0.7666666666666667,
+        "recall": 0.8846153846153846
       },
-      "function_right": 15,
-      "guard_class_right": 15,
+      "function_right": 22,
+      "guard_class_right": 21,
       "leaks": {
-        "f1": 0.6956521739130435,
+        "f1": 0.9285714285714286,
         "false": 2,
-        "found": 8,
-        "missed": 5,
-        "precision": 0.8,
-        "recall": 0.6153846153846154
+        "found": 13,
+        "missed": 0,
+        "precision": 0.8666666666666667,
+        "recall": 1.0
       },
-      "missed_in_silence": 7,
+      "missed_in_silence": 0,
       "missed_with_not_checked": 3,
       "places_not_checked": 12,
-      "programs_right": 25,
+      "programs_right": 30,
       "without_doubted": {
         "action": {
-          "f1": 0.6,
-          "false": 3,
-          "found": 6,
-          "missed": 5,
+          "f1": 0.6956521739130435,
+          "false": 4,
+          "found": 8,
+          "missed": 3,
           "precision": 0.6666666666666666,
-          "recall": 0.5454545454545454
+          "recall": 0.7272727272727273
         },
         "all": {
-          "f1": 0.631578947368421,
-          "false": 4,
-          "found": 12,
-          "missed": 10,
-          "precision": 0.75,
-          "recall": 0.5454545454545454
+          "f1": 0.8260869565217391,
+          "false": 5,
+          "found": 19,
+          "missed": 3,
+          "precision": 0.7916666666666666,
+          "recall": 0.8636363636363636
         },
-        "function_right": 12,
-        "guard_class_right": 11,
+        "function_right": 19,
+        "guard_class_right": 17,
         "leaks": {
-          "f1": 0.6666666666666666,
+          "f1": 0.9565217391304348,
           "false": 1,
-          "found": 6,
-          "missed": 5,
-          "precision": 0.8571428571428571,
-          "recall": 0.5454545454545454
+          "found": 11,
+          "missed": 0,
+          "precision": 0.9166666666666666,
+          "recall": 1.0
         },
-        "programs_right": 18
+        "programs_right": 23
       }
     },
     "date": "2026-12-15",

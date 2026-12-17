@@ -17,6 +17,12 @@ EXECUTOR = "concurrent.executor"
 FUTURE = "concurrent.future"
 THREAD = "threading.thread"
 LOOP = "asyncio.loop"
+BACKGROUND = "web.background"
+BACKGROUND_TASKS = (
+    "starlette.background.BackgroundTasks",
+    "fastapi.BackgroundTasks",
+    "fastapi.background.BackgroundTasks",
+)
 
 
 def run(ctx: CallCtx, func: Values, skip: int) -> Values:
@@ -36,6 +42,28 @@ def run(ctx: CallCtx, func: Values, skip: int) -> Values:
 )
 def _to_thread(ctx: CallCtx) -> Values:
     return run(ctx, ctx.arg(0, "func"), 1)
+
+
+@register(EXT, "starlette.background.BackgroundTask")
+def _background_task(ctx: CallCtx) -> Values:
+    """Work for after the response: `BackgroundTask(send, address)`."""
+    run(ctx, ctx.arg(0, "func"), 1)
+    return frozenset({ctx.new(BACKGROUND)})
+
+
+@register(EXT, *BACKGROUND_TASKS)
+def _background_tasks(ctx: CallCtx) -> Values:
+    return frozenset({ctx.new(BACKGROUND)})
+
+
+def _add_task(inst: Inst, ctx: CallCtx) -> Values | None:
+    if method(inst) != "add_task":
+        return None
+    run(ctx, ctx.arg(0, "func"), 1)
+    return EMPTY
+
+
+INST[BACKGROUND] = _add_task
 
 
 @register(

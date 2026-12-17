@@ -60,7 +60,9 @@ flowchart LR
 - `core/interpreter.py`, `core/evaluate.py`, `core/expressions.py`: evaluate each module and function, bind arguments to parameters, and repeat until nothing changes. A function gets one context per call site; one nobody calls is evaluated with its annotations, and a tool's parameters carry model output.
 - `core/watch.py`: notes what each context reads, so that a round leaves out the contexts that would find the same again. Code that runs during the analysis has to read and write through it: `Interpreter.get`, `Heap.get` and `Heap.entries` to read, `Watch.grow` and `Heap.add` to add values, `Interpreter.keep_last` for an entry that only keeps its last value. A read that goes past it can leave a context with old values.
 - `core/names.py`: names of things outside the project. They are kept in full unless a loop in the code makes too many. A new place that compares a name with one of three or more parts needs that name in the catalog or in `STARTS`; a test looks for this.
-- `core/catalog/`: what the SDKs and the standard library do. `providers.py` has model calls and tool registration, `sinks.py` sources and side effects, `builtins.py` containers and built-ins, `people.py` questions to a person and what is printed before them, `private.py` environment, settings, redaction and logs, `sql.py` the columns of a query, `tables.py` pandas, `runners.py` calls that run a function given to them. A call the catalog does not describe passes its arguments' data to its result and nothing else.
+- `core/catalog/`: what the SDKs and the standard library do. `providers.py` has model calls and tool registration, `sinks.py` sources and side effects, `builtins.py` containers and built-ins, `people.py` questions to a person and what is printed before them, `private.py` environment, settings, redaction and logs, `sql.py` the columns of a query, `orm.py` SQLAlchemy, `requests.py` what web apps and cloud functions are sent, `tables.py` pandas, `runners.py` calls that run a function given to them. A call the catalog does not describe passes its arguments' data to its result and nothing else.
+- `core/mapped.py`: the classes of the project that stand for database tables, with their columns and the classes their relations lead to. Read from the source once, before the analysis.
+- `core/record.py`: what the analysis writes down for later. `not_checked` only grows. `open_points` is for what a later round can still find out, such as the class of a row: the last evaluation decides.
 - `core/tools.py`: reads a tool list (dicts, decorated functions, `BaseTool` classes, `ToolNode`) into named tools.
 - `core/graph.py`: links tools to their code and builds the nodes and edges. Every edge and node id is sorted, so the same project gives the same JSON on every run.
 
@@ -74,7 +76,7 @@ flowchart LR
 - `core/conditions.py`: for each call in a function, the tests that hold when it runs, from the syntax alone: early returns, loops, `try`, `match`, short circuits.
 - `core/guards.py`: evaluates one test with the settled values and says which arguments of the tool call it limits. `core/patterns.py` does this for regular expressions, `core/verdicts.py` combines the answers: all of them on one path, the weakest of several.
 - `core/routes.py`: whether a LangGraph graph can get from the model to a node without stopping for a person.
-- `core/sensitive.py`, `core/leaks.py`: which names and texts are secret or personal, and where they come out.
+- `core/sensitive.py`, `core/leaks.py`: which names and texts are secret or personal, and where they come out. A whole request, such as the event of a cloud function, has a `record` mark. If it comes out in one piece, it counts as the personal fields that the code reads from it somewhere.
 - `core/findings.py`, `core/sarif.py`: the output. A finding without a path cannot be made. Keys and passwords written in the code are replaced in every text that is quoted.
 
 ## Rules
