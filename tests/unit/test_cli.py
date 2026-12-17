@@ -112,7 +112,11 @@ def test_scan_lists_files_it_could_not_read(tmp_path: Path) -> None:
     (tmp_path / "broken.py").write_text("def (:\n")
     result = runner.invoke(app, ["scan", str(tmp_path)])
     assert result.exit_code == 0
-    assert [entry["file"] for entry in json.loads(result.stdout)["not_checked"]] == ["broken.py"]
+    # The file holds no model call that could be seen, so the folder is named as well.
+    assert [entry["file"] for entry in json.loads(result.stdout)["not_checked"]] == [
+        ".",
+        "broken.py",
+    ]
 
 
 def test_scan_writes_a_markdown_report(tmp_path: Path) -> None:
@@ -265,3 +269,14 @@ def test_a_linked_review_folder_is_refused_without_looking_inside(
 
     assert result.exit_code == 2
     assert listed == []
+
+
+def test_code_with_no_model_and_no_tool_is_not_passed_off_as_checked(tmp_path: Path) -> None:
+    (tmp_path / "util.py").write_text("def add(a, b):\n    return a + b\n")
+
+    result = runner.invoke(app, ["scan", str(tmp_path)])
+
+    assert result.exit_code == 0
+    notes = json.loads(result.stdout)["not_checked"]
+    assert [(n["file"], n["line"]) for n in notes] == [(".", 0)]
+    assert "no model call or tool was found" in notes[0]["reason"]

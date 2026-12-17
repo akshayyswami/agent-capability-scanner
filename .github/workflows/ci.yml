@@ -34,3 +34,20 @@ jobs:
       # One command, same as local: pre-commit hooks, mypy, pytest with coverage,
       # then the evals re-measure and the README figure check.
       - run: make check
+
+  # The action in action.yml, run as another repository would run it, on a sample app with one fault.
+  action:
+    name: the action scans a sample app
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - id: scan
+        uses: ./
+        with:
+          path: evals/fixtures/apps/app_07
+          upload: "false"
+          fail-on-findings: "false"
+      - name: The one finding is in the SARIF file
+        env:
+          SARIF: ${{ steps.scan.outputs.sarif }}
+        run: test "$(jq '.runs[0].results | length' "$SARIF")" = 1

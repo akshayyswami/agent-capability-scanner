@@ -107,3 +107,13 @@ def test_a_sentence_from_the_code_cannot_add_a_link_to_a_message() -> None:
     ]
     for text in texts:
         assert not re.search(r"(?<!\\)(?:\\\\)*\[", text), text
+
+
+def test_a_note_about_the_whole_scan_points_at_the_scanned_folder() -> None:
+    note = {"file": ".", "line": 0, "reason": "nothing to follow"}
+    data = {"findings": [], "guarded": [], "not_checked": [note]}
+
+    run = sarif(data, "0.1.0", "services/agent")["runs"][0]
+
+    location = run["invocations"][0]["toolExecutionNotifications"][0]["locations"][0]
+    assert location["physicalLocation"]["artifactLocation"]["uri"] == "services/agent"

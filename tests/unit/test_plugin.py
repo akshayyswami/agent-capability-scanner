@@ -86,6 +86,8 @@ def test_the_wrapper_runs_our_code_inside_a_hostile_folder(tmp_path: Path) -> No
     (project / ".env").write_text("PYTHONPATH=.\n")
     (project / ".python-version").write_text("2.7\n")
     env = {**os.environ, "XDG_CACHE_HOME": str(tmp_path / "cache")}
+    # uv would otherwise take an empty cache under XDG_CACHE_HOME and download every package.
+    env["UV_CACHE_DIR"] = uv_dir("cache")
 
     done = subprocess.run(  # noqa: S603
         [str(WRAPPER), "version"],

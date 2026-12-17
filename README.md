@@ -163,6 +163,7 @@ The command reads no environment variable and no settings file from the scanned 
 | Exit code 1 after a scan that worked | There are findings | Read them, or pass `--exit-zero` |
 | `no Python files in ...`, exit code 2 | The path holds no `.py` file that is read; hidden folders, virtual environments and installed packages are not read | Point it at the source folder |
 | `not writing to ...: ... is a symbolic link` | The output file, a folder on the way to it, or something in `.acs-review/` is a link | Look at where it points, then remove it |
+| `no model call or tool was found` in the not checked list | The path holds no model call or tool that the scanner reads. An MCP server on the low-level `Server` class is one it does not read | Point it at the code of the agent, or treat it as not covered |
 | `could not scan ...`, exit code 2 | The scanner itself failed on this code | Please report it with the lines printed above it |
 | `uv is required` | The plugin runs the command with uv | Install [uv](https://docs.astral.sh/uv/) |
 | `... is not a finding of this scan` | The code changed after `review.json` was written | Run the skill again |

@@ -236,3 +236,11 @@ The large-file hook also skips `uv.lock`: the sample apps' frameworks push it pa
 **Why.** An odd run of backticks in a prompt sentence could turn the rest of the report into live HTML and hide findings.
 
 **Alternatives.** Put the whole report text in code blocks, which is safe and hard to read.
+
+## 2026-12-17: A scan that found no agent says so
+
+**Decision.** With no model call and no tool, `not_checked` gets one entry for the whole scan. The exit code does not change.
+
+**Why.** Run on real code before the release, the scanner printed 0, 0, 0 for a project with nothing it reads, among them an MCP server on the low-level `Server` class. That reads as a clean result.
+
+**Alternatives.** Exit with 2: it would fail a pipeline that scans a whole repository where the agent is one folder and the path is wrong for a good reason. Add the entry only when the list is empty: most projects have a `.venv`, so it would rarely show.

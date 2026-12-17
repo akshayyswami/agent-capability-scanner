@@ -155,7 +155,8 @@ def _plain(text: str) -> str:
 
 
 def _location(file: str, line: int, column: int | None, prefix: str) -> dict[str, Any]:
-    path = f"{prefix}/{file}" if prefix else file
+    # A file of "." stands for the scanned folder itself.
+    path = "/".join(part for part in (prefix, file) if part and part != ".") or "."
     place: dict[str, Any] = {"artifactLocation": {"uri": quote(path), "uriBaseId": ROOT}}
     # Line 0 stands for the whole file.
     if line > 0:
