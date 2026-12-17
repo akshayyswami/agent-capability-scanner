@@ -21,4 +21,4 @@ Read first: `docs/SPEC.md` for scope and milestones.
 
 ## Current milestone
 
-v0.1.0 is pushed and waits for the go to tag it and to list it. M1 to M4 are done. Never read `evals/faults.yaml`, `evals/harness/proofs.py` or `evals/blind/labels.yaml` to shape a rule for one app. Never change a file listed in `evals/blind/SHA256SUMS` or the recorded first run, and never squash the history up to `16b65e2`: `make check` runs the scanner from it.
+v0.1.0 is released on GitHub and PyPI. M1 to M4 are done. Never read `evals/faults.yaml`, `evals/harness/proofs.py` or `evals/blind/labels.yaml` to shape a rule for one app. Never change a file listed in `evals/blind/SHA256SUMS` or the recorded first run, and never squash the history up to `16b65e2`: `make check` runs the scanner from it.

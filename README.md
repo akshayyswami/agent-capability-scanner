@@ -61,7 +61,7 @@ It ends with exit code 1 because it found something.
 To scan your own project, install the command once and point it at the folder:
 
 ```bash
-uv tool install git+https://github.com/akshayyswami/agent-capability-scanner
+uv tool install agent-capability-scanner
 ```
 
 ```bash
