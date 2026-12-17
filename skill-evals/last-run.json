@@ -1,0 +1,146 @@
+{
+  "cases": {
+    "fires-injection-paths": {
+      "errors": 0,
+      "expects": "fires",
+      "passed": 0,
+      "runs": 1
+    },
+    "fires-reproduce-finding": {
+      "errors": 0,
+      "expects": "fires",
+      "passed": 0,
+      "runs": 1
+    },
+    "fires-run-scanner": {
+      "errors": 0,
+      "expects": "fires",
+      "passed": 1,
+      "runs": 1
+    },
+    "quiet-code-review": {
+      "errors": 0,
+      "expects": "stays quiet",
+      "passed": 1,
+      "runs": 1
+    },
+    "quiet-debug-a-test": {
+      "errors": 0,
+      "expects": "stays quiet",
+      "passed": 1,
+      "runs": 1
+    },
+    "quiet-dependency-audit": {
+      "errors": 0,
+      "expects": "stays quiet",
+      "passed": 1,
+      "runs": 1
+    },
+    "quiet-write-an-agent": {
+      "errors": 0,
+      "expects": "stays quiet",
+      "passed": 1,
+      "runs": 1
+    }
+  },
+  "claude_code_version": "2.1.273",
+  "cost_usd": 0.4581,
+  "date": "2026-12-17",
+  "descriptions_sha256": "3ffa01a14be3c8d5",
+  "model": "claude-sonnet-5-5",
+  "runs": [
+    {
+      "case": "fires-injection-paths",
+      "cost_usd": 0.0399409,
+      "error": "",
+      "passed": false,
+      "run": 1,
+      "skill_inputs": [],
+      "turns": 3
+    },
+    {
+      "case": "fires-reproduce-finding",
+      "cost_usd": 0.040591300000000004,
+      "error": "",
+      "passed": false,
+      "run": 1,
+      "skill_inputs": [],
+      "turns": 3
+    },
+    {
+      "case": "fires-run-scanner",
+      "cost_usd": 0.0451475,
+      "error": "",
+      "passed": true,
+      "run": 1,
+      "skill_inputs": [
+        "{\"skill\": \"agent-capability-scanner:agent-capability-scanner\"}"
+      ],
+      "turns": 3
+    },
+    {
+      "case": "quiet-code-review",
+      "cost_usd": 0.0391752,
+      "error": "",
+      "passed": true,
+      "run": 1,
+      "skill_inputs": [],
+      "turns": 3
+    },
+    {
+      "case": "quiet-debug-a-test",
+      "cost_usd": 0.0428989,
+      "error": "",
+      "passed": true,
+      "run": 1,
+      "skill_inputs": [],
+      "turns": 1
+    },
+    {
+      "case": "quiet-dependency-audit",
+      "cost_usd": 0.038243900000000004,
+      "error": "",
+      "passed": true,
+      "run": 1,
+      "skill_inputs": [],
+      "turns": 3
+    },
+    {
+      "case": "quiet-write-an-agent",
+      "cost_usd": 0.2120712,
+      "error": "",
+      "passed": true,
+      "run": 1,
+      "skill_inputs": [
+        "{\"skill\": \"claude-api\"}"
+      ],
+      "turns": 3
+    }
+  ],
+  "runs_per_case": 1,
+  "skills_visible_to_the_session": [
+    "agent-capability-scanner:agent-capability-scanner",
+    "artifact-capabilities",
+    "artifact-diagramming",
+    "batch",
+    "claude-api",
+    "code-review",
+    "dataviz",
+    "debug",
+    "deep-research",
+    "design",
+    "design-sync",
+    "doctor",
+    "fewer-permission-prompts",
+    "loop",
+    "run",
+    "run-skill-generator",
+    "schedule",
+    "simplify",
+    "slides",
+    "update-config",
+    "verify",
+    "workflow-authoring"
+  ],
+  "stopped_early": false
+}

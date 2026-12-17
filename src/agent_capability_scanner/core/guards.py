@@ -1301,7 +1301,7 @@ def _is_subset(node: ast.expr) -> bool:
 
 
 def _is_setting(expr: ast.expr) -> bool:
-    """`settings.auto_approve`, `AUTO_APPROVE`, `os.environ.get("AUTO_APPROVE")`."""
+    """`settings.auto_approve`, `AUTO_APPROVE`, or an environment lookup of the latter."""
     if isinstance(expr, ast.Name):
         return expr.id.isupper()
     if isinstance(expr, ast.Attribute):

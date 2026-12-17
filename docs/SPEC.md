@@ -53,7 +53,7 @@ The 20 sample apps in `evals/fixtures/` are a regression check. The rules were w
 - M3 (done 2026-12-15): path finding, guard classification, secrets, PII, hostnames and IP addresses flowing into prompts or logs, SARIF output (`agent-capability-scanner scan PATH`). Precision and recall on the corpus are measured by `make evals` and checked in `make check`. Acceptance test: `tests/integration/test_corpus_findings.py` checks category, guard class, side effect and source for every sample app.
 - M4, part 1 (done 2026-12-15): blind set of 40 programs and benchmark against agent-audit and OrthoSec (`evals/blind/`). The first run is recorded and scored again in `make check`. CI has still not run: the repo is not on GitHub.
 - M4, fixes after the first run (done 2026-12-16): the causes of the faults that were missed in silence. The current figure on the set is no longer a blind one.
-- M4, part 2: skill verification pass, Markdown report with the graph, v0.1.0.
+- M4, part 2 (done 2026-12-17): the skill that checks each finding, the Markdown report with the graph, the plugin and the GitHub Action. v0.1.0 is not released yet. The skill's judgement has not been measured. The action has not run.
 
 ## Distribution
 

@@ -7,6 +7,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Added
 
 - Project scaffold.
+- `agent-capability-scanner scan PATH --format markdown`: a report with a Mermaid graph of the paths, the steps of each, what is limited by code and what was not checked. `--review FILE` shows the verdicts of a review.
+- A skill that checks each finding by reading the path, writes a reproduction script with a stand-in model, asks before running it, and writes the report. A review cannot remove a finding, and `reproduced` needs the script's output to say so.
+- A Claude Code plugin with a wrapper that runs the command with uv and reads no configuration from the scanned folder, a trigger test for the skill description, and a GitHub Action that uploads SARIF to code scanning. The action has not run on GitHub yet.
+- `-o` creates the folder of the output file.
+- Files are decoded as Python decodes them. Virtual environments, installed packages, links to folders, compiled code, and hidden or cache folders with `.py` files are listed as not checked. A crash exits with 2. `-o` does not write through a symbolic link.
 - 20 small agent apps in 10 pairs, with and without a planted fault, and their labels.
 - A stand-in model and provider transports that run every app without keys or network.
 - `evals/score.py`: precision and recall for a scanner's findings.

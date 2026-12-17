@@ -3,7 +3,6 @@
 Thesis: Map what an AI agent can actually do when it reads something malicious.
 
 Read first: `docs/SPEC.md` for scope and milestones.
-Private context, if present: `../../briefs/agent-capability-scanner.md`. Read it for intent. Never copy text from it into this repo.
 
 ## House rules (same in every repo)
 
@@ -22,4 +21,4 @@ Private context, if present: `../../briefs/agent-capability-scanner.md`. Read it
 
 ## Current milestone
 
-M4, part 2: skill verification pass, Markdown report with the graph, v0.1.0. M1, M2, M3 and the blind benchmark (M4, part 1) are done. Never read `evals/faults.yaml`, `evals/harness/proofs.py` or `evals/blind/labels.yaml` to shape a rule for one app. Never change a file listed in `evals/blind/SHA256SUMS` or the recorded first run, and never squash the history up to `16b65e2`: `make check` runs the scanner from it.
+v0.1.0 is built and waits for the go to release: the first push, the tag and the listings. M1 to M4 are done. Never read `evals/faults.yaml`, `evals/harness/proofs.py` or `evals/blind/labels.yaml` to shape a rule for one app. Never change a file listed in `evals/blind/SHA256SUMS` or the recorded first run, and never squash the history up to `16b65e2`: `make check` runs the scanner from it.

@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -85,3 +86,24 @@ def test_columns_count_characters_not_bytes() -> None:
     code = 'import logging, os\né = "ü"; logging.info(os.environ["API_KEY"])\n'
     found = scan({"app.py": code})["findings"]
     assert [f["sink"]["column"] for f in found] == [10]
+
+
+def test_a_sentence_from_the_code_cannot_add_a_link_to_a_message() -> None:
+    # In SARIF a message may hold links as [text](address); brackets are escaped to stay text.
+    project = read_project(APPS / "app_01")
+    data = scan(project.files, project.skipped)
+    data["findings"][0]["rule_in_prompt"]["text"] = r"see \[here](http://evil.example)"
+    data["findings"][0]["path"][0]["what"] = "[a](http://evil.example)"
+    data["not_checked"] = [{"file": "a.py", "line": 1, "reason": "[b](http://evil.example)"}]
+
+    run = sarif(data, "0.1.0")["runs"][0]
+
+    texts = [
+        run["results"][0]["message"]["text"],
+        run["results"][0]["codeFlows"][0]["threadFlows"][0]["locations"][0]["location"]["message"][
+            "text"
+        ],
+        run["invocations"][0]["toolExecutionNotifications"][0]["message"]["text"],
+    ]
+    for text in texts:
+        assert not re.search(r"(?<!\\)(?:\\\\)*\[", text), text

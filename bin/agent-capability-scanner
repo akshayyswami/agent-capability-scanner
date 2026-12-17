@@ -1,0 +1,36 @@
+#!/bin/sh
+# Runs the agent-capability-scanner command from this plugin's own copy of the project.
+#
+# Claude Code puts a plugin's bin/ folder on the Bash tool's PATH while the plugin is enabled, so
+# the skill can call `agent-capability-scanner` with nothing installed but uv.
+#
+# The command is run in the folder being scanned, which is not trusted. So uv only installs, and
+# does that from inside the plugin folder, and the scanner is then started by the full path of its
+# own Python with -I: no file, setting or import path from the scanned folder is used to start it.
+# The virtual environment lives in the user's cache folder, not in the plugin folder, which
+# changes on every update.
+set -eu
+unset CDPATH
+
+root=$(cd "$(dirname "$0")/.." && pwd -P)
+
+if [ ! -f "$root/pyproject.toml" ]; then
+  echo "agent-capability-scanner: this copy of the plugin has no Python project. Install the command with:" >&2
+  echo "  uv tool install git+https://github.com/akshayyswami/agent-capability-scanner" >&2
+  exit 2
+fi
+if ! command -v uv >/dev/null 2>&1; then
+  echo "agent-capability-scanner: uv is required. Install it from https://docs.astral.sh/uv/" >&2
+  exit 2
+fi
+
+cache="${XDG_CACHE_HOME:-$HOME/.cache}"
+# A relative path would be looked up in the scanned folder.
+case "$cache" in
+  /*) ;;
+  *) cache="$HOME/.cache" ;;
+esac
+venv="$cache/agent-capability-scanner/venv"
+
+(cd "$root" && UV_PROJECT_ENVIRONMENT="$venv" uv sync --frozen --no-dev --quiet --no-config) || exit 2
+exec "$venv/bin/python" -I -m agent_capability_scanner "$@"

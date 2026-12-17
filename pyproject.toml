@@ -34,6 +34,7 @@ dev = [
     "pytest-cov",
     "pre-commit",
     "types-pyyaml>=6.0.12.20261206",
+    "markdown-it-py>=4.3.0",
     { include-group = "corpus" },
 ]
 

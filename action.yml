@@ -1,0 +1,58 @@
+name: agent-capability-scanner
+description: Find the paths from text an agent reads to what its code lets it do, and report them to code scanning.
+
+inputs:
+  path:
+    description: The folder or Python file to scan, relative to the workspace.
+    default: "."
+  upload:
+    description: Upload the findings to code scanning. The job needs `security-events` write permission.
+    default: "true"
+  fail-on-findings:
+    description: Fail the step when there are findings.
+    default: "true"
+
+outputs:
+  sarif:
+    description: The SARIF file with the findings.
+    value: ${{ steps.scan.outputs.sarif }}
+
+runs:
+  using: composite
+  steps:
+    - uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+      with:
+        # Without these it takes the uv version and the cache folder from the scanned repository.
+        version: "0.9.9"
+        working-directory: ${{ github.action_path }}
+        enable-cache: false
+    - id: scan
+      shell: bash
+      env:
+        SCAN_PATH: ${{ inputs.path }}
+      run: |
+        sarif="$RUNNER_TEMP/agent-capability-scanner.sarif"
+        rm -f "$sarif"
+        code=0
+        "$GITHUB_ACTION_PATH/bin/agent-capability-scanner" scan "$SCAN_PATH" \
+          --format sarif --output "$sarif" || code=$?
+        echo "sarif=$sarif" >> "$GITHUB_OUTPUT"
+        echo "code=$code" >> "$GITHUB_OUTPUT"
+        # 0 is no findings and 1 is findings. Anything else means the scan did not happen.
+        if [ "$code" -gt 1 ]; then exit "$code"; fi
+        # A crash can also exit with 1. The file is what shows that the scan finished.
+        [ -s "$sarif" ] || exit 2
+    - if: inputs.upload == 'true'
+      uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
+      with:
+        sarif_file: ${{ steps.scan.outputs.sarif }}
+        category: agent-capability-scanner
+    - shell: bash
+      env:
+        CODE: ${{ steps.scan.outputs.code }}
+        FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
+      run: |
+        if [ "$CODE" = 1 ] && [ "$FAIL_ON_FINDINGS" = true ]; then
+          echo "agent-capability-scanner reported findings. See code scanning or the SARIF file."
+          exit 1
+        fi

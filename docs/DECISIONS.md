@@ -164,3 +164,75 @@ The large-file hook also skips `uv.lock`: the sample apps' frameworks push it pa
 - **Decision:** the repo and package are `agent-capability-scanner`.
 - **Why:** `agent-security-scanner` is taken on PyPI and npm, so `pip install` would fetch another project. "Capability" matches the thesis: what the agent can do.
 - **Alternatives:** `excessive-agency-scanner`, the OWASP term, which fewer developers search. Keeping the old name with a suffixed package.
+
+## 2026-12-17: A review cannot remove a finding
+
+**Decision.** The skill's verdicts (`reproduced`, `read`, `not_confirmed`) are shown next to each finding. They do not remove it, change its class or change the exit code. A verdict on an unknown id, or `not_confirmed` without a reason, is an error.
+
+**Why.** The reviewer is a model that reads the code under review, and that code can contain text written to talk it out of a finding.
+
+**Alternatives.** Let the review drop or downgrade findings. That makes a shorter report and gives the scanned code a way to hide from it.
+
+## 2026-12-17: `reproduced` needs the script's own output to say so
+
+**Decision.** The command accepts `reproduced` only if the script and its output are files in the review's folder and the output has a line that is exactly `REPRODUCED`.
+
+**Why.** Without the skill, an agent in a trial run described scripts it had never run as working.
+
+**Alternatives.** Trust the verdict. The line does not prove the script tests the right thing, so the report names the script for a person to read.
+
+## 2026-12-17: The skill writes into `.acs-review/`
+
+**Decision.** A hidden folder in the scanned project.
+
+**Why.** The scanner skips hidden folders, so the scripts are not scanned as part of the project on the next run, and no rule in the analyzer has to change.
+
+**Alternatives.** A visible folder that the scanner skips by name, which would also let project code hide in a folder with that name. A folder outside the project, which the user would not find.
+
+## 2026-12-17: In the graph, the line says what limits the effect
+
+**Decision.** Thick line: unguarded. Thin line: only the prompt restricts it. Dotted: limited by code. Only the line into the side effect carries the class. A large report draws at most 25 paths, the unguarded ones first, and counts the rest. Every label is built from escaped text.
+
+**Why.** Names and paths in the graph come from the scanned code.
+
+**Alternatives.** Colors, which plain renderers and color-blind readers lose.
+
+## 2026-12-17: The skill is used when the tool is named
+
+**Decision.** Ship with that stated in the README. In the last trigger run the skill was picked for the request that names the tool, stayed quiet on four other requests, and was not picked for two plain-language requests about the same thing: Claude read the small sample app and answered by itself.
+
+**Why.** A longer description did not change that reliably, and the slash command is a sure way in.
+
+**Alternatives.** Keep rewording the description and testing it, or a hook that adds the skill to matching requests.
+
+## 2026-12-17: Nothing in the scanned folder is used to start the scanner
+
+**Decision.** The plugin wrapper runs `uv sync` inside the plugin folder and then starts the scanner's own Python by its full path with `-I`. It does not use `uv run` in the scanned folder.
+
+**Why.** A security review showed that `uv run agent-capability-scanner` takes a file of that name in the current folder before the installed command, so a scanned project could run its own code on the first scan.
+
+**Alternatives.** `uv run` with the full path of the command. It closes the same hole, but still lets uv look around the scanned folder.
+
+## 2026-12-17: Output does not go through symbolic links
+
+**Decision.** `-o` stops with exit code 2 if the file, a folder on the way to it inside the scanned or current folder, or anything in `.acs-review/` is a symbolic link. The skill runs its scripts with `python3 -I` and runs no script it did not write and no program from the project.
+
+**Why.** A project could ship `.acs-review/findings.json` as a link to a file in the home folder, a `.venv/bin/python` of its own, or a `json.py` next to the scripts.
+
+**Alternatives.** Write the review files outside the project. The user would not find them, and the planted interpreter and module would still need the other two rules.
+
+## 2026-12-17: Code that is not read is named
+
+**Decision.** Virtual environments, installed packages, links to folders, compiled code, and hidden or cache folders with `.py` files are listed in `not_checked`. Files are decoded as an import decodes them (`coding:` line, byte order mark). A crash of the scanner exits with 2, not 1. `not_checked` does not fail the GitHub Action.
+
+**Why.** Python can load code from each of these, so leaving them out without a word made a project look clean. A `coding: utf-7` line could turn what reads as a comment into a program. Exit code 1 means findings, and a crash must not pass for that.
+
+**Alternatives.** Read them: it reads all installed packages of a project. Fail the action on anything not checked: most real projects have something.
+
+## 2026-12-17: Text from the code cannot act in a report
+
+**Decision.** In Markdown, backticks from the code are kept as code spans only when they plainly come in pairs, and are replaced otherwise. Web addresses are broken with an invisible character. In the graph `%` is escaped. In SARIF messages brackets are escaped.
+
+**Why.** An odd run of backticks in a prompt sentence could turn the rest of the report into live HTML and hide findings.
+
+**Alternatives.** Put the whole report text in code blocks, which is safe and hard to read.

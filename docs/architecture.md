@@ -19,7 +19,12 @@ flowchart LR
     leaks --> findings
     graph --> cli[cli.py: JSON or SARIF]
     findings --> cli
+    review[core/review.py: verdicts a reviewer gives] --> report[core/report.py: Markdown and the graph]
+    findings --> report
+    report --> cli
 ```
+
+`cli.py` prints JSON, SARIF or Markdown. The review is read from a file that the skill writes (`skills/agent-capability-scanner/SKILL.md`). The skill scans, reads each path, writes a reproduction script with a stand-in model, and asks before running it, because running it imports the project. Everything it writes is in `.acs-review/` of the scanned folder. The analyzer itself still runs nothing.
 
 The measurement around it:
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
@@ -110,7 +111,7 @@ def _notification(item: Mapping[str, Any], prefix: str) -> dict[str, Any]:
     return {
         "descriptor": {"id": "not-checked", "index": 0},
         "level": "warning",
-        "message": {"text": f"Not checked: {item['reason']}"},
+        "message": {"text": _plain(f"Not checked: {item['reason']}")},
         "locations": [_location(item["file"], item["line"], None, prefix)],
     }
 
@@ -127,7 +128,7 @@ def _result(
     steps = [
         {
             "location": _location(step["file"], step["line"], None, prefix)
-            | {"message": {"text": step["what"]}}
+            | {"message": {"text": _plain(step["what"])}}
         }
         for step in finding["path"]
     ]
@@ -135,7 +136,7 @@ def _result(
         "ruleId": finding["category"],
         "ruleIndex": rule,
         "level": known[rule]["defaultConfiguration"]["level"],
-        "message": {"text": text},
+        "message": {"text": _plain(text)},
         "locations": [_location(sink["file"], sink["line"], sink["column"], prefix)],
         "codeFlows": [{"threadFlows": [{"locations": steps}]}],
         "partialFingerprints": {FINGERPRINT: finding["id"]},
@@ -146,6 +147,11 @@ def _result(
             "sources": [source["kind"] for source in finding["sources"]],
         },
     }
+
+
+def _plain(text: str) -> str:
+    """In a SARIF message `[text](address)` is a link. Brackets from the code stay brackets."""
+    return re.sub(r"([\\\[\]])", r"\\\1", text)
 
 
 def _location(file: str, line: int, column: int | None, prefix: str) -> dict[str, Any]:

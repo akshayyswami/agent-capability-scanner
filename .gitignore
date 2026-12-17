@@ -15,3 +15,5 @@ build/
 .env.*
 !.env.example
 CLAUDE.local.md
+# The skill's working folder: reproduction scripts and reports of a scan.
+.acs-review/
