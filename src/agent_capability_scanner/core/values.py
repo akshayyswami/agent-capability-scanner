@@ -127,7 +127,8 @@ class Taint:
     For model output, `part` says which field or argument the value came from: `.name` is an
     attribute, `[name]` a key, and a bare `name` a parameter of a tool. `bound` says what the
     code has fixed about it: the `host` of a URL, or the `folder` a file name stays in. On a
-    leak value it says that the value is one column of a `row`, or of each of some `rows`.
+    leak value it says that the value is one column of a `row`, or of each of some `rows`,
+    and `part` is then its place in the row, such as `[1]`, when the query shows it.
     """
 
     kind: Literal["source", "model", "secret", "pii", "hostname", "ip", "rule", "outside", "record"]
@@ -302,6 +303,24 @@ def one_row(values: Values) -> Values:
         for a in values
         if not is_record(a)
     )
+
+
+def at_place(values: Values, index: int) -> tuple[Values, bool]:
+    """Which marks on the columns of a row belong to the field in place `index`.
+
+    Those are plain values from then on. The flag is True when a marked column has a place
+    that is not known, so the field asked for may or may not be that column.
+    """
+    found: set[Atom] = set()
+    unknown = False
+    for atom in values:
+        if not isinstance(atom, Taint) or not is_column(atom) or is_record(atom):
+            continue
+        if not atom.part:
+            unknown = True
+        elif atom.part == f"[{index}]":
+            found.add(replace(atom, part="", bound=""))
+    return frozenset(found), unknown
 
 
 def without_columns(values: Values) -> Values:

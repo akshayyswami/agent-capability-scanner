@@ -20,7 +20,13 @@ def settle(project: Project) -> Interpreter:
     interp = run_analysis(project)
     known = redactions(interp)
     if known is not None:
-        interp = run_analysis(project, known.calls, known.names, short_names=interp.names.short)
+        interp = run_analysis(
+            project,
+            known.calls,
+            known.names,
+            short_names=interp.names.short,
+            follow_cls=interp.follow_cls,
+        )
     return interp
 
 

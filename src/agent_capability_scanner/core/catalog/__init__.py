@@ -49,7 +49,7 @@ from agent_capability_scanner.core.catalog.private import (
 from agent_capability_scanner.core.catalog.providers import chain
 from agent_capability_scanner.core.catalog.requests import WHOLE_RECORD, cloud_function
 from agent_capability_scanner.core.catalog.sinks import FILE_READ, PATH
-from agent_capability_scanner.core.catalog.sql import ONE_ROW, ONE_VALUE, waiting
+from agent_capability_scanner.core.catalog.sql import ONE_ROW, ONE_VALUE, UNPLACED, waiting
 from agent_capability_scanner.core.mapped import BASES, SHOWN
 from agent_capability_scanner.core.values import CONTENTS, Atom, Ext, Inst, Site, Values, strings
 
@@ -59,6 +59,7 @@ __all__ = [
     "ONE_ROW",
     "ONE_VALUE",
     "PATH",
+    "UNPLACED",
     "WHOLE_RECORD",
     "CallCtx",
     "annotation_instance",

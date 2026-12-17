@@ -118,6 +118,7 @@ agent-capability-scanner graph PATH                             # the capability
 - A variable keeps every value it was ever given. Guards are read in order, the values are not, so a finding can name a flow that cannot happen at run time.
 - A check on the characters of a shell command is reported as not checked: it stops shell injection, but the model may still pick the target.
 - Names chosen at run time (`getattr` with a computed name, `globals()`, `importlib`) and code passed to `exec` are not followed. They are listed in `not_checked`.
+- In a very large project, what a class method does with `cls` is not followed. The class methods that use it are listed in `not_checked`.
 - Secrets and personal data are recognized by the name of the variable, setting, field or column in the text of a query, and by the shape of text written in the code. A key in a field called `value` is missed, and so is what `SELECT *` returns. `print` does not count as a log.
 - A request to a fixed address is judged by the named fields the model fills in. When the model picks the address, only the address is judged.
 - The analysis knows common libraries by name. A side effect, a source or a check in a library it does not know is listed in `not_checked` when a tool reaches it, and is missed when the code gives no sign of it.

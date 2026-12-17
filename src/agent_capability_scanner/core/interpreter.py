@@ -78,6 +78,12 @@ if TYPE_CHECKING:
     from agent_capability_scanner.core.evaluate import Walker
 
 MAX_ROUNDS = 80
+# When one parameter holds more values than this, class methods stop being given their class.
+# Ordinary projects stay far below it. A large library with many factory methods passes it.
+MAX_VALUES = 5_000
+# What `cls` holds then: nothing is known about it, and it still takes the first place.
+UNFOLLOWED = Mod("<cls>")
+UNFOLLOWED_REASON = "the project is too large to follow what this class method does with `cls`"
 MODULE = "module"
 # Places the analysis reads and writes outside its tables of values. See `watch.py`.
 KEPT = "kept as written"
@@ -170,10 +176,14 @@ class Interpreter:
         cleaned: Cleaned | None = None,
         *,
         short_names: bool = False,
+        follow_cls: bool = True,
     ) -> None:
         self.project = project
         self.mapped = MappedClasses(project)
         self.names = Names((m.tree for m in project.modules.values()), short=short_names)
+        self.follow_cls = follow_cls
+        # Whether a class method has been given its class.
+        self.gave_class = False
         self.redactions = dict(redactions or {})
         self.cleaned = dict(cleaned or {})
         self.watch = Watch()
@@ -443,6 +453,8 @@ class Interpreter:
             elif self.is_property(value.qual):
                 selves: Values = frozenset(objects)
                 parts.append(self.call_function(frame, value, Args(), site, selves=selves))
+            elif value.self_atom is not None and self.follow_cls:
+                others.add(value)
             else:
                 methods.add(value)
         if methods:
@@ -638,11 +650,16 @@ class Interpreter:
 
         def put(name: str, values: Values) -> None:
             self.watch.grow(params, name, values)
+            if self.gave_class and len(params[name]) > MAX_VALUES:
+                raise TooManyValuesError
 
         def spread(name: str, values: Values) -> Values:
             """Untraced data unpacked over parameters: each one gets its own argument."""
             return self.unpacked(info, values, name)
 
+        if UNFOLLOWED in selves and _uses_first(info):
+            where = (info.site, UNFOLLOWED_REASON)
+            self.record.not_checked.setdefault(where, set()).add(key)
         positional = list(args.pos)
         if selves:
             positional.insert(0, selves)
@@ -767,14 +784,39 @@ class Interpreter:
             self.heap_add(site, f"a:{name}", self.entry(frame, data, name, site))
         return (values - data) | {Obj(cls, site)}
 
-    def class_attribute(self, qual: str, name: str, bound: Atom | None) -> Values:
+    def after(self, start: str, name: str, bound: Atom | None, own: str) -> Values:
+        """`name` in the classes that follow `start`, for a `super()` call written in it.
+
+        `own` is the class of what the call is made on, so what a subclass replaces still runs.
+        """
+        for cls in self.mro(start)[1:]:
+            if self.get(self.class_env[cls], name):
+                found = self.class_attribute(cls, name, bound, owner=own)
+                if any(isinstance(a, Func) and self.is_property(a.qual) for a in found):
+                    return EMPTY
+                return found
+        return EMPTY
+
+    def class_attribute(
+        self, qual: str, name: str, bound: Atom | None, *, owner: str | None = None
+    ) -> Values:
+        """`name` as it is found on a class. A method is bound to `bound`, the object it was
+        reached through, and a class method to the class itself."""
         found: set[Atom] = set()
         for cls in self.mro(qual):
             values = self.get(self.class_env[cls], name)
             if not values:
                 continue
             for atom in values:
-                if isinstance(atom, Func) and bound is not None and self.binds_self(atom.qual):
+                if not isinstance(atom, Func):
+                    found.add(atom)
+                elif self.is_classmethod(atom.qual) and self.follow_cls:
+                    # The class asked, not the one in the chain that has the method.
+                    self.gave_class = True
+                    found.add(replace(atom, self_atom=Cls(owner or qual)))
+                elif self.is_classmethod(atom.qual):
+                    found.add(replace(atom, self_atom=bound or UNFOLLOWED))
+                elif bound is not None and self.binds_self(atom.qual):
                     found.add(replace(atom, self_atom=bound))
                 else:
                     found.add(atom)
@@ -796,8 +838,16 @@ class Interpreter:
         info = self.project.functions.get(qual)
         if info is None or isinstance(info.node, ast.Lambda):
             return False
-        names = {d.id for d in info.node.decorator_list if isinstance(d, ast.Name)}
-        return "staticmethod" not in names
+        return "staticmethod" not in self.decorator_names(qual)
+
+    def is_classmethod(self, qual: str) -> bool:
+        return "classmethod" in self.decorator_names(qual)
+
+    def decorator_names(self, qual: str) -> set[str]:
+        info = self.project.functions.get(qual)
+        if info is None or isinstance(info.node, ast.Lambda):
+            return set()
+        return {d.id for d in info.node.decorator_list if isinstance(d, ast.Name)}
 
     # Services for the catalog -----------------------------------------------------------
 
@@ -979,19 +1029,44 @@ def run_analysis(
     cleaned: Cleaned | None = None,
     *,
     short_names: bool = False,
+    follow_cls: bool = True,
 ) -> Interpreter:
-    """Run the analysis, and start again with short names if the code makes too many."""
-    interp = Interpreter(project, redactions, cleaned, short_names=short_names)
-    try:
-        interp.run()
-    except TooManyNamesError:
-        # What the first try found out about the classes is not complete.
+    """Run the analysis, and start again when the code makes too much to keep apart.
+
+    Too many names are kept short. Too many values end the following of `cls`.
+    """
+    while True:
+        interp = Interpreter(
+            project, redactions, cleaned, short_names=short_names, follow_cls=follow_cls
+        )
+        try:
+            interp.run()
+            break
+        except TooManyNamesError:
+            short_names = True
+        except TooManyValuesError:
+            follow_cls = False
+        # What the try found out about the classes is not complete.
         project.base_quals.clear()
-        interp = Interpreter(project, redactions, cleaned, short_names=True)
-        interp.run()
     # What is read from here on cannot start a loop.
     interp.names.limited = False
     return interp
+
+
+def _uses_first(info: FunctionInfo) -> bool:
+    """Whether the body reads its first parameter, by name or through `super()`."""
+    params = info.params()
+    names = {"super", params[0].arg} if params else {"super"}
+    body = [] if isinstance(info.node, ast.Lambda) else info.node.body
+    return any(
+        isinstance(node, ast.Name) and node.id in names
+        for statement in body
+        for node in ast.walk(statement)
+    )
+
+
+class TooManyValuesError(Exception):
+    """The code passes more values around than can be followed in reasonable time."""
 
 
 def field_of(part: str, name: str, written: str) -> str:

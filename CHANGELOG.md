@@ -44,3 +44,5 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 - A tool handled in a `match` on its name and arguments was reported as having no code.
 - Files below `Path.home()` and `Path.cwd()` were not seen as files.
 - A scan ended in a `RecursionError` when a call led back to itself, for example after `func = partial(func, *args)`. `starlette` has such code.
+- A class method called on its class received the first argument as `cls`. A command that the model chose could be listed as limited by code, or not listed at all. Methods called through `cls` and `super()`, or directly on `type(self)` and `self.__class__`, are followed now, and an override in a subclass is the one that runs. In a very large project `cls` is not followed, and `not_checked` lists the class methods that use it. A large library can take longer to scan than before and can have new findings.
+- A column read by its place in a row (`row[1]`, `name, phone = row`, `scalar()`) was dropped without a word. It is followed now when the query lists its columns. When the query does not show which column is in that place, `not_checked` says so.

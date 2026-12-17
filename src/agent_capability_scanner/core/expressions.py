@@ -16,6 +16,7 @@ from agent_capability_scanner.core.values import (
     ELEMENTS,
     EMPTY,
     KEYS,
+    ROW,
     ROWS,
     WRITTEN,
     Atom,
@@ -31,9 +32,11 @@ from agent_capability_scanner.core.values import (
     Str,
     Taint,
     Values,
+    at_place,
     bind_to,
     constants,
     is_column,
+    is_record,
     leaks,
     model_taints,
     one_row,
@@ -306,10 +309,21 @@ class Expressions:
             elif isinstance(atom, Taint):
                 if isinstance(index, int) and is_column(atom):
                     # `rows[0]` is one row, `row[0]` one field of it.
-                    found |= one_row(frozenset({atom})) if atom.bound == ROWS else EMPTY
+                    one = frozenset({atom})
+                    if atom.bound == ROWS:
+                        found |= one_row(one)
+                    else:
+                        found |= self.place(one, index, self.site(node))
                 else:
                     found |= self.item(frozenset({atom}), names, self.site(node))
         return frozenset(found)
+
+    def place(self, values: Values, index: int, site: Site) -> Values:
+        """The field in place `index` of a row of a query."""
+        found, unknown = at_place(values, index)
+        if unknown:
+            self.interp.not_checked(self.frame, site, catalog.UNPLACED)
+        return found
 
     def item(self, values: Values, names: list[str], site: Site) -> Values:
         if not names:
@@ -471,6 +485,11 @@ class Expressions:
         """What is called, and apart from that the untraced data whose method is called."""
         if not isinstance(func, ast.Attribute):
             return self.ev(func), EMPTY
+        direct = self.through_super(func.value, func.attr) or self.through_class(
+            func.value, func.attr
+        )
+        if direct:
+            return direct, EMPTY
         base = self.ev(func.value)
         data = self.heap.sorted(base).taints
         rest = base - data if data else base
@@ -492,7 +511,7 @@ class Expressions:
         if name in catalog.ONE_ROW:
             data = one_row(data)
         elif name in catalog.ONE_VALUE:
-            data = without_columns(data)
+            data = without_columns(data) | self.place(data, 0, site)
         if name in ANSWERS:
             return without_leaks(data | passed)
         if name == "replace" and len(args.pos) >= 2:
@@ -538,6 +557,60 @@ class Expressions:
                 found |= {Obj(base, atom.site) for base in bases}
             elif isinstance(atom, Cls):
                 found |= {Cls(base) for base in bases}
+        return frozenset(found)
+
+    def through_class(self, node: ast.expr, name: str) -> Values:
+        """A method called directly on `type(x)` or `x.__class__`, when the project has it.
+
+        The class is not made into a value that goes on through the program. Doing that made a
+        large library take much longer to scan.
+        """
+        if isinstance(node, ast.Attribute) and node.attr == "__class__":
+            of = node.value
+        elif (
+            isinstance(node, ast.Call)
+            and len(node.args) == 1
+            and not node.keywords
+            and Ext("builtins.type") in self.ev(node.func)
+        ):
+            of = node.args[0]
+        else:
+            return EMPTY
+        found: set[Atom] = set()
+        for atom in self.ev(of):
+            if isinstance(atom, Obj):
+                found |= self.interp.class_attribute(atom.cls, name, None)
+        return frozenset(found)
+
+    def through_super(self, node: ast.expr, name: str) -> Values:
+        """A method called through `super()` or `super(Class, self)`, when the project has it.
+
+        It is bound to the object or class at hand, not to the base class.
+        """
+        if not isinstance(node, ast.Call) or not isinstance(node.func, ast.Name):
+            return EMPTY
+        info = self.frame.info
+        if node.func.id != "super" or info is None or isinstance(info.node, ast.Lambda):
+            return EMPTY
+        if len(node.args) == 2:
+            starts = {a.qual for a in self.ev(node.args[0]) if isinstance(a, Cls)}
+            receivers = self.ev(node.args[1])
+        elif not node.args and info.cls is not None and info.params():
+            starts = {info.cls}
+            receivers = self.interp.get(self.frame.env, info.params()[0].arg)
+        else:
+            return EMPTY
+        found: set[Atom] = set()
+        for atom in receivers:
+            if isinstance(atom, Obj):
+                own, bound = atom.cls, atom
+            elif isinstance(atom, Cls):
+                # A plain method reached from a class is given its `self` by the caller.
+                own, bound = atom.qual, None
+            else:
+                continue
+            for start in sorted(starts):
+                found |= self.interp.after(start, name, bound, own)
         return frozenset(found)
 
     # Assignment -------------------------------------------------------------------------
@@ -588,6 +661,9 @@ class Expressions:
         every = self.heap.iterate(values)
         lists = self.heap.sorted(values).lists
         loose = values.difference(lists) if lists else values
+        # The marks on the columns of a row, or of rows, that is unpacked.
+        columns = frozenset(a for a in values if is_column(a) and not is_record(a))
+        row = frozenset(a for a in columns if isinstance(a, Taint) and a.bound == ROW)
         for index, elt in enumerate(target.elts):
             if isinstance(elt, ast.Starred):
                 site = self.site(elt)
@@ -601,9 +677,19 @@ class Expressions:
                     cell or self.heap.without_columns(self.heap.iterate(frozenset({atom})))
                 )
             part = union(*parts)
+            named = EMPTY
             if isinstance(elt, ast.Name):
                 # `for name, email in rows`: columns named by the variables they go to.
-                part |= self.interp.field_leak(self.frame, part & values, elt.id, self.site(elt))
+                named = self.interp.field_leak(self.frame, part & values, elt.id, self.site(elt))
+            part |= named
+            # `a, b = rows`: each name gets a row.
+            part |= one_row(columns - row)
+            if any(isinstance(e, ast.Starred) for e in target.elts[:index]):
+                # After `*rest` the place counts from the end of the row.
+                if row and not named:
+                    self.interp.not_checked(self.frame, self.site(elt), catalog.UNPLACED)
+            elif row:
+                part |= self.place(row, index, self.site(elt))
             self.assign(elt, part)
 
     def named_value(self, target: ast.expr, node: ast.expr, values: Values) -> Values:

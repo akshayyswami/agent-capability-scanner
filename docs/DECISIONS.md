@@ -2,6 +2,26 @@
 
 One entry per decision that changes architecture or scope. Newest first.
 
+## 2026-12-17: A class method is given its class, up to a limit of values
+
+- **Decision:** a class method is bound to the class it was reached through, so `cls(...)`, `cls.name` and `super()` are followed. When one parameter then holds more than 5,000 values, the analysis starts again and leaves `cls` unknown: the arguments keep their places, and each class method that uses `cls` is listed in `not_checked`.
+- **Why:** without the binding the first argument landed in `cls`, and a shell command chosen by the model was reported as limited by code. With it and no limit, `rich` 15 (38,000 lines) did not finish in ten minutes, because its factory methods now build objects that reach a printer for any object. Six other packages that were measured stay below 200 values for one parameter.
+- **Alternatives:** follow only the positions of the arguments (a model argument passed on through `cls` is missed). Follow `cls` without a limit (large libraries do not finish). A limit of 20,000 (`pydantic` never reached it and took 672 seconds against 338). Decide by the number of lines (says nothing about where values pile up).
+- **Consequence:** `rich` and `pydantic` pass the limit, so `cls` is not followed in them. `pydantic` takes 328 seconds against 305 in a side-by-side run. `rich` takes 39 seconds, up from 24. Following what factory methods build also reaches merged values that were not reached before: `urllib3` has 10 new findings of a key in a log and `virtualenv` has 1, all for log lines that do not write it.
+
+## 2026-12-17: `type(self)` and `self.__class__` are followed only at the call
+
+- **Decision:** `type(self).run(cmd)` and `self.__class__.run(cmd)` are resolved where they are written, as `super()` is. The class is not made into a value.
+- **Why:** as a value, the class travelled through the whole program. In a side-by-side run `pydantic` then did not finish in 600 seconds, against 458 seconds with the two switched off.
+- **Alternatives:** follow them as values up to the limit above (`pydantic` did not finish in 900 seconds with a limit of 5,000, because the values still travel once `cls` is left unfollowed).
+- **Consequence:** `kind = type(self)` followed by `kind.run(cmd)` is not followed and is not listed, as before.
+
+## 2026-12-17: A column is followed by its place in the query
+
+- **Decision:** the mark of a personal or secret column keeps its place in the list of the `SELECT`. `row[1]`, unpacking and a fetch of one value take the column in that place. When a `*` stands before the column, or the place counts from the end after `*rest`, the output says that it is not checked.
+- **Why:** rows are read by position all the time, and the mark was dropped there without a word.
+- **Alternatives:** keep all marks of the row on every field (every id read from such a row would be reported). List every read by position as not checked (the query shows the answer in most cases).
+
 ## 2026-12-16: Faults missed in silence are fixed first, as general rules
 
 - **Decision:** of what the first run on the blind set got wrong, the causes of the silent misses are fixed first. Each fix is a rule about an SDK, a framework or a kind of data, and has tests on other programs with a safe variant of each. False findings and misses that have a `not_checked` entry stay as they are for now. The quoted figure stays the first run. The figure of the current scanner is shown next to it and called not blind.

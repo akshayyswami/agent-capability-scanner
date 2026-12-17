@@ -14,7 +14,6 @@ from agent_capability_scanner.core.sensitive import (
     is_pay_column,
 )
 from agent_capability_scanner.core.values import (
-    EMPTY,
     ROWS,
     STORED,
     Atom,
@@ -23,6 +22,7 @@ from agent_capability_scanner.core.values import (
     Site,
     Taint,
     Values,
+    at_place,
     bind_to,
     constants,
     one_row,
@@ -47,17 +47,20 @@ TABLE = re.compile(
 )
 
 
-def selected_columns(sql: str) -> list[tuple[str, LeakKind]]:
+def selected_columns(sql: str) -> list[tuple[str, LeakKind, int | None]]:
     """The personal and secret result columns, as far as the first SELECT of the text shows them.
 
-    `SELECT *` names none, and neither does an expression without `AS`.
+    `SELECT *` names none, and neither does an expression without `AS`. Each column comes with
+    its place in a row, or None when a `*` before it stands for an unknown number of columns.
     """
     match = SELECT.search(sql)
     if match is None:
         return []
     tables = _tables(sql[match.end(1) :])
     found = []
-    for item in _split(match.group(1)):
+    starred = False
+    for index, item in enumerate(_split(match.group(1))):
+        starred = starred or item == "*" or item.endswith(".*")
         renamed = RENAMED.fullmatch(item)
         alias = NAMED.fullmatch(item)
         source = renamed.group(1) if renamed else item if PLAIN.fullmatch(item) else ""
@@ -70,7 +73,7 @@ def selected_columns(sql: str) -> list[tuple[str, LeakKind]]:
         if is_pay(name) and (TOTAL.match(item) or any(map(is_advert, owners))):
             kind = None
         if kind is not None:
-            found.append((name, kind))
+            found.append((name, kind, None if starred else index))
     return found
 
 
@@ -118,9 +121,10 @@ def column_marks(ctx: CallCtx, sql: Values, cursor: Site) -> Values:
     """
     found: set[Atom] = set()
     for text in strings(sql):
-        for name, kind in selected_columns(text):
+        for name, kind, place in selected_columns(text):
             mark = ctx.interp.leak(ctx.frame, kind, ctx.site, name, "field")
-            found.add(Taint(mark.kind, mark.node, bound=ROWS))
+            part = "" if place is None else f"[{place}]"
+            found.add(Taint(mark.kind, mark.node, part=part, bound=ROWS))
     if found:
         ctx.interp.watch.grow(ctx.frame.env, _slot(cursor), found)
     return frozenset(found)
@@ -129,7 +133,13 @@ def column_marks(ctx: CallCtx, sql: Values, cursor: Site) -> Values:
 def fetched(ctx: CallCtx, cursor: Site, name: str) -> Values:
     """The marks of what `cursor.execute` selected earlier in this function."""
     marks = ctx.interp.get(ctx.frame.env, _slot(cursor))
-    return one_row(marks) if name in ONE_ROW else EMPTY if name in ONE_VALUE else marks
+    if name in ONE_VALUE:
+        # One value is the first column of the first row.
+        found, unknown = at_place(marks, 0)
+        if unknown:
+            ctx.not_checked(UNPLACED)
+        return found
+    return one_row(marks) if name in ONE_ROW else marks
 
 
 def waiting(interp: Interpreter, env: Cells[str], cursor: Site) -> Values:
@@ -166,6 +176,10 @@ def stored_apart(ctx: CallCtx, sql: Values, parameters: Values) -> Values:
 
 
 PLACE = re.compile(r"%s|\?|%\((\w+)\)s|(?<![:\w]):([a-zA-Z_]\w*)")
+UNPLACED = (
+    "a column of a query is read by its place in the row, and the query does not show "
+    "which column that is"
+)
 ONE_ROW = frozenset({"fetchone", "fetchrow", "first", "one", "one_or_none"})
 ONE_VALUE = frozenset({"fetchval", "scalar", "scalar_one", "scalar_one_or_none"})
 FETCH = ONE_ROW | ONE_VALUE | {"fetchall", "fetchmany"}
