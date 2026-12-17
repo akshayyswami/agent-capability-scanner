@@ -111,7 +111,7 @@ def test_a_sentence_from_the_code_cannot_add_a_link_to_a_message() -> None:
 
 def test_a_note_about_the_whole_scan_points_at_the_scanned_folder() -> None:
     note = {"file": ".", "line": 0, "reason": "nothing to follow"}
-    data = {"findings": [], "guarded": [], "not_checked": [note]}
+    data = {"findings": [], "guarded": [], "not_checked": [note], "complete": True}
 
     run = sarif(data, "0.1.0", "services/agent")["runs"][0]
 

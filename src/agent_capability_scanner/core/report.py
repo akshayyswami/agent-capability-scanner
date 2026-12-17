@@ -14,6 +14,10 @@ from typing import Any
 from agent_capability_scanner.core.review import NOT_CONFIRMED, READ, REPRODUCED, Review
 
 # A graph with more paths than this cannot be read. The rest are counted.
+UNFINISHED = (
+    "**The scan did not finish.** It hit one of its own limits, so what it did not report"
+    " was not all checked. See what was not checked."
+)
 MAX_DRAWN = 25
 MAX_PLACES = 10
 MAX_LABEL = 80
@@ -43,6 +47,8 @@ def markdown(
         "",
         _reviewed(findings, reviews),
     ]
+    if not result["complete"]:
+        out += ["", UNFINISHED]
     out += _graph([*actions, *result["guarded"]])
     if not findings:
         out += ["", "No findings. Look at what was not checked before reading this as safe."]

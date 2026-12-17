@@ -200,3 +200,58 @@ def test_the_action_takes_no_settings_from_the_scanned_repository() -> None:
     assert uv["with"]["version"]
     scanning = next(s for s in steps if "bin/agent-capability-scanner" in s.get("run", ""))
     assert '[ -s "$sarif" ]' in scanning["run"]
+
+
+@pytest.mark.parametrize(
+    ("code", "writes", "fail_on_findings", "scanned", "ended"),
+    [
+        (0, True, "true", 0, 0),
+        (1, True, "true", 0, 1),
+        (1, True, "false", 0, 0),
+        # Cut short: the findings there are get uploaded, then the job fails.
+        (2, True, "false", 0, 2),
+        # Did not happen: there is nothing to upload.
+        (2, False, "false", 2, None),
+        (1, False, "false", 2, None),
+    ],
+)
+def test_the_action_fails_a_scan_that_did_not_finish(
+    tmp_path: Path,
+    code: int,
+    writes: bool,
+    fail_on_findings: str,
+    scanned: int,
+    ended: int | None,
+) -> None:
+    steps = yaml.safe_load((ROOT / "action.yml").read_text(encoding="utf-8"))["runs"]["steps"]
+    scan_step, last_step = [step["run"] for step in steps if "run" in step]
+    scanner = tmp_path / "bin" / NAME
+    scanner.parent.mkdir()
+    # The arguments are `scan PATH --format sarif --output FILE`.
+    write = 'echo "{}" > "$6"\n' if writes else ""
+    scanner.write_text(f"#!/bin/sh\n{write}exit {code}\n")
+    scanner.chmod(0o755)
+    env = {
+        **os.environ,
+        "GITHUB_ACTION_PATH": str(tmp_path),
+        "GITHUB_OUTPUT": str(tmp_path / "output"),
+        "RUNNER_TEMP": str(tmp_path),
+        "SCAN_PATH": ".",
+        "CODE": str(code),
+        "FAIL_ON_FINDINGS": fail_on_findings,
+    }
+
+    def run(script: str) -> int:
+        command = [str(shutil.which("bash")), "-e", "-o", "pipefail", "-c", script]
+        return subprocess.run(command, env=env, check=False).returncode  # noqa: S603
+
+    assert run(scan_step) == scanned
+    if ended is not None:
+        assert run(last_step) == ended
+
+
+def test_the_skill_knows_the_message_of_a_scan_that_hit_a_limit() -> None:
+    # Exit code 2 also means "nothing was written"; this phrase tells the two apart.
+    phrase = "it hit one of its limits"
+    assert phrase in SKILL.read_text(encoding="utf-8")
+    assert phrase in (ROOT / "src/agent_capability_scanner/cli.py").read_text(encoding="utf-8")

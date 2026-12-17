@@ -12,7 +12,7 @@ from __future__ import annotations
 import ast
 import copy
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, replace
 
 from agent_capability_scanner.core import catalog
@@ -34,7 +34,7 @@ from agent_capability_scanner.core.expressions import url_host
 from agent_capability_scanner.core.interpreter import Interpreter
 from agent_capability_scanner.core.patterns import Shape, shape
 from agent_capability_scanner.core.record import PersonAsked
-from agent_capability_scanner.core.sensitive import names_secret, without_secrets
+from agent_capability_scanner.core.sensitive import names_secret, quoted
 from agent_capability_scanner.core.values import (
     ELEMENTS,
     KEYS,
@@ -182,6 +182,17 @@ class Judge:
             self._scopes[key] = Scope(key, walker, self._flows[key[0]], module.file, params)
         return self._scopes[key]
 
+    def too_long(self) -> Iterator[tuple[str, int]]:
+        """Where the functions are whose conditions were wanted and were too many to carry."""
+        for qual, flow in self._flows.items():
+            if not flow.too_long:
+                continue
+            info = self.interp.project.functions.get(qual)
+            if info is not None:
+                yield info.file, info.node.lineno
+            else:
+                yield self.interp.project.modules[qual.removesuffix(":<module>")].file, 0
+
     def at(self, key: CtxKey, site: Site, q: Question) -> Verdict:
         """The checks that stand before the call at `site` in this function."""
         scope = self.scope(key)
@@ -246,7 +257,9 @@ class Judge:
         held = self.parts(scope.walker.lookup(name), q) - {WHOLE}
         if not held:
             return NOTHING
-        return strong(held, self.note(scope, value, "fixed-target", f"`{name}` is set by the code"))
+        what = f"`{name}` is set by the code"
+        note = self.note(scope, value, "fixed-target", what, secret=names_secret(name))
+        return strong(held, note)
 
     # Tests ------------------------------------------------------------------------------
 
@@ -1163,36 +1176,97 @@ class Judge:
             node = definitions[0].value
         return node
 
-    def note(self, scope: Scope, node: ast.AST, kind: str, what: str) -> Note:
-        text = " ".join(ast.unparse(_Quoted().visit(copy.deepcopy(node))).split())
+    def note(
+        self, scope: Scope, node: ast.AST, kind: str, what: str, *, secret: bool = False
+    ) -> Note:
+        """`secret` says the code gives the value of `node` a name that makes it one."""
+        shown = _Quoted(secret).visit(copy.deepcopy(node))
+        if kind == "unread":
+            # Nothing is said about the arguments of code that was not read, and they may hold
+            # anything, so they are left out.
+            shown = _NoArguments().visit(shown)
+        text = " ".join(ast.unparse(shown).split())
         if len(text) > MAX_TEXT:
             text = text[: MAX_TEXT - 3] + "..."
         return Note(scope.file, getattr(node, "lineno", 0), kind, f"`{text}` {what}")
 
 
 class _Quoted(ast.NodeTransformer):
-    """Code as it may be shown in a report: without the keys and passwords written in it."""
+    """Code as it may be shown in a report: without what is written in it and must not be."""
+
+    def __init__(self, secret: bool = False) -> None:
+        self.secret = secret
 
     def visit_Constant(self, node: ast.Constant) -> ast.Constant:
         if isinstance(node.value, str):
-            node.value = without_secrets(node.value)
+            node.value = "***" if self.secret else quoted(node.value)
+        elif isinstance(node.value, bytes):
+            node.value = "***"
         return node
 
     def visit_Compare(self, node: ast.Compare) -> ast.AST:
         return self.hidden(node, [node.left, *node.comparators])
 
     def visit_Call(self, node: ast.Call) -> ast.AST:
+        for keyword in node.keywords:
+            if keyword.arg and _secret_name(keyword.arg):
+                _Hidden().visit(keyword.value)
         return self.hidden(node, node.args)
+
+    def visit_Dict(self, node: ast.Dict) -> ast.AST:
+        for key, value in zip(node.keys, node.values, strict=True):
+            if isinstance(key, ast.Constant) and _secret_name(str(key.value)):
+                _Hidden().visit(value)
+        return self.generic_visit(node)
 
     def hidden(self, node: ast.AST, sides: list[ast.expr]) -> ast.AST:
         """`password == "..."`: what a secret is compared with is the secret."""
         if any(_names_secret(side) for side in sides):
             for side in sides:
-                written = side.elts if isinstance(side, ast.Tuple | ast.List | ast.Set) else [side]
-                for inner in written:
-                    if isinstance(inner, ast.Constant) and isinstance(inner.value, str):
-                        inner.value = "***"
+                _Hidden().visit(side)
         return self.generic_visit(node)
+
+
+class _Hidden(ast.NodeTransformer):
+    """Blank all the text written under a node, but not the names things are looked up by."""
+
+    def visit_Constant(self, node: ast.Constant) -> ast.Constant:
+        if isinstance(node.value, str | bytes):
+            node.value = "***"
+        return node
+
+    def visit_Subscript(self, node: ast.Subscript) -> ast.AST:
+        node.value = self.visit(node.value)
+        return node
+
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        # A lookup with a default: the name looked up stays, the default goes.
+        func = node.func
+        name = func.attr if isinstance(func, ast.Attribute) else getattr(func, "id", "")
+        node.func = self.visit(func)
+        node.args = [
+            given if position == 0 and name in ("get", "getenv", "pop") else self.visit(given)
+            for position, given in enumerate(node.args)
+        ]
+        for keyword in node.keywords:
+            keyword.value = self.visit(keyword.value)
+        return node
+
+
+class _NoArguments(ast.NodeTransformer):
+    """Every call written as `name(...)`."""
+
+    def visit_Call(self, node: ast.Call) -> ast.AST:
+        node.func = self.visit(node.func)
+        if node.args or node.keywords:
+            node.args, node.keywords = [ast.Constant(value=...)], []
+        return node
+
+
+def _secret_name(name: str) -> bool:
+    # `auth=("user", "password")` and the `Authorization` header are not leaks by their names
+    # alone, but what is written in them is not to be repeated.
+    return names_secret(name) or name.lower() in ("auth", "authorization")
 
 
 def _is_empty(node: ast.expr) -> bool:

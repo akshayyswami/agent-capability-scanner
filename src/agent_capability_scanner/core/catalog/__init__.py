@@ -59,6 +59,7 @@ __all__ = [
     "ONE_ROW",
     "ONE_VALUE",
     "PATH",
+    "STAND_INS",
     "UNPLACED",
     "WHOLE_RECORD",
     "CallCtx",
@@ -203,6 +204,14 @@ ANNOTATED = {
     "logging.Logger": private.LOGGER,
 } | dict.fromkeys(runners.BACKGROUND_TASKS, runners.BACKGROUND)
 ANNOTATED |= orm.ANNOTATED
+
+
+# Packages the scanner knows a name in, whether or not it describes all they do. A file or a
+# folder of the project with one of these names may not be what runs.
+STAND_INS = DESCRIBED | {
+    name.partition(".")[0]
+    for name in (*EXT, *ANNOTATED, *BASE_CHAT, *providers.CHAT_FACTORIES, *orm.FUNCTIONS)
+}
 
 
 def _all_starts(names: Iterable[str]) -> frozenset[str]:

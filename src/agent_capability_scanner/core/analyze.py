@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from agent_capability_scanner.core import catalog
 from agent_capability_scanner.core.graph import build
 from agent_capability_scanner.core.interpreter import run_analysis
 from agent_capability_scanner.core.project import Project, Skipped
@@ -17,7 +18,7 @@ def analyze(files: Mapping[str, str], skipped: Iterable[tuple[str, str]] = ()) -
     text of that file. `skipped` lists files the caller could not read, with the reason:
     they are reported as not checked.
     """
-    project = Project(files)
+    project = Project(files, catalog.STAND_INS)
     interp = run_analysis(project)
     unread = [Skipped(path, 0, reason) for path, reason in skipped]
     return build(interp, [*project.skipped, *unread])

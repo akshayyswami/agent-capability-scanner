@@ -3,12 +3,15 @@
 from __future__ import annotations
 
 import ast
-from collections.abc import Iterable, Mapping
+import sys
+import warnings
+from collections.abc import Iterable, Mapping, Set
 from dataclasses import dataclass, field
 
 from agent_capability_scanner.core.values import Site
 
 MAX_FILE_BYTES = 1_000_000
+TOO_LARGE = f"file is larger than {MAX_FILE_BYTES} bytes"
 
 FunctionNode = ast.FunctionDef | ast.AsyncFunctionDef | ast.Lambda
 
@@ -20,6 +23,8 @@ class Skipped:
     file: str
     line: int
     reason: str
+    # Set when a limit of the scanner is why, and Python itself could load the file.
+    limit: bool = False
 
 
 @dataclass
@@ -69,6 +74,37 @@ class ClassInfo:
     fields: list[str] = field(default_factory=list)
 
 
+# Loaded before any code of a project runs, so no file of the project can stand in for one.
+ALWAYS_LOADED = frozenset(sys.builtin_module_names) | {
+    "abc",
+    "codecs",
+    "encodings",
+    "genericpath",
+    "io",
+    "os",
+    "posixpath",
+    "site",
+    "stat",
+}
+
+
+def _precedence(path: str) -> tuple[int, str]:
+    """The order to read files in, so the file Python imports gets the plain module name."""
+    if "." in path.removesuffix(".py"):
+        return 2, path  # `x.y.py` cannot be imported as `x.y`
+    return (0 if path.endswith("__init__.py") else 1), path
+
+
+def _unused(name: str, taken: Mapping[str, object]) -> str:
+    """A second definition of a name is read as well as the first, under a name of its own.
+
+    `~` cannot be part of a Python name, so nothing written in the project can collide.
+    """
+    while name in taken:
+        name += "~"
+    return name
+
+
 def module_name(path: str) -> str:
     parts = path.removesuffix(".py").split("/")
     if parts[-1] == "__init__":
@@ -79,7 +115,9 @@ def module_name(path: str) -> str:
 class Project:
     """Every module of the project, indexed for the analysis."""
 
-    def __init__(self, files: Mapping[str, str]) -> None:
+    def __init__(self, files: Mapping[str, str], libraries: Set[str] = frozenset()) -> None:
+        self.libraries = libraries
+        self._bound: dict[str, frozenset[str]] = {}
         self.modules: dict[str, Module] = {}
         self.aliases: dict[str, str] = {}
         self.functions: dict[str, FunctionInfo] = {}
@@ -88,7 +126,7 @@ class Project:
         self.skipped: list[Skipped] = []
         # Project base classes of each class, filled in once the class statement is run.
         self.base_quals: dict[str, tuple[str, ...]] = {}
-        for path in sorted(files):
+        for path in sorted(files, key=_precedence):
             self._add(path, files[path])
         # Every dotted prefix of a module name, so namespace packages resolve too.
         self.packages = {
@@ -99,15 +137,18 @@ class Project:
 
     def _add(self, path: str, source: str) -> None:
         if len(source.encode("utf-8", errors="replace")) > MAX_FILE_BYTES:
-            self.skipped.append(Skipped(path, 0, f"file is larger than {MAX_FILE_BYTES} bytes"))
+            self.skipped.append(Skipped(path, 0, TOO_LARGE, limit=True))
             return
         try:
-            tree = ast.parse(source, filename=path)
+            with warnings.catch_warnings():
+                # The warning would print a line of the file, or of one outside the project.
+                warnings.simplefilter("ignore", SyntaxWarning)
+                tree = ast.parse(source, filename=path)
         except (SyntaxError, ValueError) as error:
             line = getattr(error, "lineno", None) or 0
             self.skipped.append(Skipped(path, line, "could not parse the file"))
             return
-        name = module_name(path)
+        name = _unused(module_name(path), self.modules)
         module = Module(name, path, tree, path.endswith("__init__.py"))
         self.modules[name] = module
         if name.startswith("src."):
@@ -115,7 +156,18 @@ class Project:
         _Indexer(self, module).visit_module()
 
     def resolve(self, dotted: str) -> str | None:
-        """Return the project module (or package) named `dotted`, if there is one."""
+        """The project module (or package) that `import dotted` loads, if it is one."""
+        top = dotted.partition(".")[0]
+        if top in ALWAYS_LOADED:
+            return None
+        found = self.local(dotted)
+        # A folder without `__init__.py` never replaces a module of the standard library.
+        if top in sys.stdlib_module_names and top not in self.modules and found not in self.modules:
+            return None
+        return found
+
+    def local(self, dotted: str) -> str | None:
+        """The project module (or package) named `dotted`, as the project's own files see it."""
         if dotted in self.modules or dotted in self.packages:
             return dotted
         for alias, name in self.aliases.items():
@@ -124,6 +176,43 @@ class Project:
                 if full in self.modules or full in self.packages:
                     return full
         return None
+
+    def library_name(self, module: str, name: str) -> str | None:
+        """A name to follow outside the project too, when it is looked up in one of its modules.
+
+        A folder without `__init__.py` does not stop Python loading an installed package of its
+        name, and which packages are installed is not known here. So a name that such a folder
+        lacks is followed outside, and so is one that a file named like a library lacks. A
+        folder, or a file under `src/`, with a library's name may not be what runs at all: then
+        every name is followed both ways.
+        """
+        if module not in self.modules and module not in self.packages:
+            return None  # the root of the project, or a stand-in such as `<cls>`
+        public = module.rstrip("~").removeprefix("src.")
+        parts = module.split(".")
+        known = public.partition(".")[0] in self.libraries
+        folder = any(
+            ".".join(parts[:depth]) not in self.modules for depth in range(1, len(parts) + 1)
+        )
+        if not known and not folder:
+            return None
+        either = known and (module not in self.modules or module.startswith("src."))
+        if not either and self.has(module, name):
+            return None
+        return f"{public}.{name}"
+
+    def has(self, module: str, name: str) -> bool:
+        """Whether the project's own module or folder `module` provides `name`."""
+        return self.local(f"{module}.{name}") is not None or name in self._names_of(module)
+
+    def _names_of(self, module: str) -> frozenset[str]:
+        """The names a module binds itself."""
+        if module not in self._bound:
+            found = _Scope()
+            for statement in self.modules[module].tree.body if module in self.modules else []:
+                found._scan(statement)
+            self._bound[module] = frozenset(found.assigned)
+        return self._bound[module]
 
     def relative(self, module: Module, level: int, target: str | None) -> str:
         parts = module.package.split(".") if module.package else []
@@ -178,7 +267,7 @@ class _Indexer:
         if isinstance(node, ast.ClassDef):
             for part in [*node.decorator_list, *node.bases, *node.keywords]:
                 self._visit(part, prefix, func, cls)
-            qual = f"{self.module.name}:{prefix}{node.name}"
+            qual = _unused(f"{self.module.name}:{prefix}{node.name}", self.project.classes)
             info = ClassInfo(qual, node.name, self.module.file, self.module.name, node, func)
             info.fields = [
                 stmt.target.id
@@ -195,7 +284,7 @@ class _Indexer:
     def _function(
         self, node: FunctionNode, display: str, parent: str | None, cls: str | None
     ) -> None:
-        qual = f"{self.module.name}:{display}"
+        qual = _unused(f"{self.module.name}:{display}", self.project.functions)
         scope = _Scope.of(node)
         info = FunctionInfo(
             qual=qual,

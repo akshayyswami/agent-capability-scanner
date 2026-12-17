@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import json
 import os
+import signal
 import traceback
-from collections.abc import Iterable
+from collections.abc import Iterable, Iterator
+from contextlib import contextmanager
 from enum import StrEnum
 from pathlib import Path
 from typing import Annotated, Any, NoReturn
@@ -24,6 +26,8 @@ from agent_capability_scanner.core.scan import scan as scan_files
 SHOWN = "REPRODUCED"
 # The skill keeps its scripts and reports here, inside the scanned project.
 REVIEW_FOLDER = ".acs-review"
+# Seconds. Some code takes the analysis far longer than its size suggests.
+TIMEOUT = 600
 
 app = typer.Typer(help="agent-capability-scanner command line.", no_args_is_help=True)
 
@@ -33,6 +37,14 @@ ProjectPath = Annotated[
 Output = Annotated[
     Path | None,
     typer.Option("--output", "-o", help="Write to this file instead of printing."),
+]
+Seconds = Annotated[
+    int,
+    typer.Option(
+        "--timeout",
+        min=0,
+        help="Stop after this many seconds, with exit code 2. 0 is no limit. Not on Windows.",
+    ),
 ]
 
 
@@ -54,13 +66,16 @@ def version() -> None:
 
 
 @app.command()
-def graph(path: ProjectPath, output: Output = None) -> None:
+def graph(path: ProjectPath, output: Output = None, timeout: Seconds = TIMEOUT) -> None:
     """Print the capability graph of a Python project as JSON."""
     if output is not None:
         _refuse_links(output, path)
     try:
-        project = read_project(path)
-        found = analyze(project.files, project.skipped)
+        with _within(timeout):
+            project = read_project(path)
+            found = analyze(project.files, project.skipped)
+    except _OutOfTime:
+        _too_slow(timeout)
     except Exception as error:
         _crashed(path, error)
     _write(found, output)
@@ -84,25 +99,30 @@ def scan(
             help="A review of the findings, to show in the Markdown report.",
         ),
     ] = None,
+    timeout: Seconds = TIMEOUT,
 ) -> None:
     """Find risky paths from outside text to side effects, and leaks into prompts and logs.
 
-    Exit code: 0 for no findings, 1 for findings, 2 when there was nothing to scan. Parts of
-    the code that could not be checked are listed, but do not change the exit code.
+    Exit code: 0 for no findings, 1 for findings, 2 when there was nothing to scan or the
+    scan did not finish. Code it could not check is listed. It gives exit code 2 only when a
+    limit of the scanner is the reason.
     """
     if review is not None and output_format is not Format.markdown:
         _fail("--review is shown in a report: use it with --format markdown")
     if output is not None:
         _refuse_links(output, path)
     try:
-        project = read_project(path)
-        unread = any(name.endswith(".py") for name, _ in project.skipped)
-        if not project.files and not unread:
-            typer.echo(f"no Python files in {path}", err=True)
-            raise typer.Exit(2)
-        result = scan_files(project.files, project.skipped)
+        with _within(timeout):
+            project = read_project(path)
+            unread = any(name.endswith(".py") for name, _ in project.skipped)
+            if not project.files and not unread:
+                typer.echo(f"no Python files in {path}", err=True)
+                raise typer.Exit(2)
+            result = scan_files(project.files, project.skipped)
     except typer.Exit:
         raise
+    except _OutOfTime:
+        _too_slow(timeout)
     except Exception as error:
         _crashed(path, error)
     if output_format is Format.sarif:
@@ -117,6 +137,8 @@ def scan(
         f" not checked: {len(result['not_checked'])}",
         err=True,
     )
+    if not result["complete"]:
+        _fail("the scan did not finish: it hit one of its limits, listed under not_checked")
     if result["findings"] and not exit_zero:
         raise typer.Exit(1)
 
@@ -140,6 +162,33 @@ def _reviews(review: Path | None, known: set[str]) -> dict[str, Review]:
         if SHOWN not in printed.splitlines():
             _fail(f"{review}: {entry.output} has no line that is exactly {SHOWN}")
     return found
+
+
+class _OutOfTime(BaseException):
+    """Not an Exception, so that nothing which recovers from errors can swallow it."""
+
+
+@contextmanager
+def _within(seconds: int) -> Iterator[None]:
+    """Interrupt what runs inside after `seconds`, in a regular expression too."""
+    if not seconds or not hasattr(signal, "SIGALRM"):  # Windows has no such signal
+        yield
+        return
+
+    def stop(number: int, frame: object) -> None:
+        raise _OutOfTime
+
+    before = signal.signal(signal.SIGALRM, stop)
+    signal.alarm(seconds)
+    try:
+        yield
+    finally:
+        signal.alarm(0)
+        signal.signal(signal.SIGALRM, before)
+
+
+def _too_slow(seconds: int) -> NoReturn:
+    _fail(f"the scan did not finish within {seconds} seconds; --timeout sets the limit")
 
 
 def _refuse_links(output: Path, scanned: Path) -> None:

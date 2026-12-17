@@ -9,6 +9,7 @@ the rest of the block too.
 from __future__ import annotations
 
 import ast
+from collections.abc import Sequence
 
 from agent_capability_scanner.core import catalog
 from agent_capability_scanner.core.conditions import is_exit
@@ -350,7 +351,7 @@ class Walker(Expressions):
             base: str | None = self.project.relative(self.frame.module, stmt.level, stmt.module)
         else:
             base = stmt.module or ""
-            self._note_framework(base, stmt)
+            self._note_framework(base, stmt, [alias.name for alias in stmt.names])
             for alias in stmt.names:
                 # `from google import genai` names the package in the alias, not the module.
                 self._note_framework(f"{base}.{alias.name}", stmt)
@@ -359,7 +360,7 @@ class Walker(Expressions):
                 for alias in stmt.names:
                     if alias.name != "*":
                         path = f"{stmt.module}.{alias.name}"
-                        self.store(alias.asname or alias.name, frozenset({Ext(path)}))
+                        self.store(alias.asname or alias.name, self.outside_or_local(path))
                 return
         if base is None:
             return
@@ -377,17 +378,35 @@ class Walker(Expressions):
         resolved = self.project.resolve(dotted)
         return frozenset({Mod(resolved) if resolved is not None else Ext(dotted)})
 
+    def outside_or_local(self, path: str) -> Values:
+        """`from a import b` where `a` is not loaded from the project, though `a/b.py` may be."""
+        sub = self.project.resolve(path)
+        if sub is None:
+            return frozenset({Ext(path)})
+        if path.partition(".")[0] in self.project.libraries:
+            return frozenset({Ext(path), Mod(sub)})
+        return frozenset({Mod(sub)})
+
     def from_module(self, module: str, name: str) -> Values:
         found: set[Atom] = set()
-        sub = self.project.resolve(f"{module}.{name}" if module else name)
+        library = self.project.library_name(module, name)
+        if library is not None:
+            found.add(Ext(library))
+        sub = self.project.local(f"{module}.{name}" if module else name)
         if sub is not None:
             found.add(Mod(sub))
         if module in self.interp.module_env:
             found |= self.interp.get(self.interp.module_env[module], name)
         return frozenset(found)
 
-    def _note_framework(self, dotted: str, stmt: ast.stmt) -> None:
-        if self.project.resolve(dotted) is not None:
+    def _note_framework(self, dotted: str, stmt: ast.stmt, names: Sequence[str] = ()) -> None:
+        """Say that a framework is not analyzed, unless the project's own code is what loads."""
+        found = self.project.resolve(dotted)
+        # A folder of the framework's name is the project's only if it has what is asked of it.
+        if found is not None and (
+            found in self.project.modules
+            or (names and all(self.project.has(found, name) for name in names))
+        ):
             return
         reason = catalog.unsupported(dotted)
         if reason:

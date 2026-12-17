@@ -7,7 +7,7 @@ from dataclasses import dataclass, field
 from importlib.util import decode_source
 from pathlib import Path
 
-from agent_capability_scanner.core.project import MAX_FILE_BYTES
+from agent_capability_scanner.core.project import MAX_FILE_BYTES, TOO_LARGE
 
 # Folders that hold installed third-party code or caches, never the project's own code.
 SKIP_DIRS = {"__pycache__", "node_modules", "site-packages"}
@@ -103,7 +103,7 @@ def prefix_of(path: Path, base: Path) -> str:
 def _read(path: Path, relative: str, found: ProjectFiles) -> None:
     try:
         if path.stat().st_size > MAX_FILE_BYTES:
-            found.skipped.append((relative, f"file is larger than {MAX_FILE_BYTES} bytes"))
+            found.skipped.append((relative, TOO_LARGE))
             return
         # The same decoding as an import: a byte order mark and a `coding:` line count.
         found.files[relative] = decode_source(path.read_bytes())

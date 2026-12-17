@@ -515,7 +515,7 @@ class Expressions:
         if name in ANSWERS:
             return without_leaks(data | passed)
         if name == "replace" and len(args.pos) >= 2:
-            kept = catalog.take_out(self.interp, self.frame, site, args.pos[0], data)
+            kept = catalog.take_out(self.interp, self.frame, site, args.pos[0], data, literal=True)
             if {"/", "\\"} & set(constants(args.pos[0])):
                 kept = bind_to(kept, "folder")
             return kept | self.deep(args.pos[1])

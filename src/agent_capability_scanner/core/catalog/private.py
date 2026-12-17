@@ -225,16 +225,26 @@ def _samples(interp: Interpreter, mark: Taint) -> tuple[str, ...]:
 
 
 def take_out(
-    interp: Interpreter, frame: Frame, site: Site, pattern: Values, text: Values
+    interp: Interpreter,
+    frame: Frame,
+    site: Site,
+    pattern: Values,
+    text: Values,
+    *,
+    literal: bool = False,
 ) -> Values:
-    """The text without the values named by `pattern`, as `text.replace(key, "")` leaves it."""
+    """The text without the values named by `pattern`, as `text.replace(key, "")` leaves it.
+
+    `literal` is for a method that takes the pattern as plain text, as `str.replace` does.
+    """
     marks = {a for a in leaks(text) if isinstance(a, Taint)}
     named = {a.node for a in interp.deep(pattern) if isinstance(a, Taint) and a.kind in LEAK_KINDS}
     for written in constants(pattern):
         named |= {
             mark.node
             for mark in marks
-            if (samples := _samples(interp, mark)) and all(_finds(written, s) for s in samples)
+            if (samples := _samples(interp, mark))
+            and all(_finds(written, s, literal) for s in samples)
         }
     if named:
         interp.record.removed.setdefault((frame.key, site), set()).update(named)
@@ -242,8 +252,10 @@ def take_out(
     return frozenset(a for a in text if not (isinstance(a, Taint) and a.node in gone))
 
 
-def _finds(pattern: str, sample: str) -> bool:
+def _finds(pattern: str, sample: str, literal: bool) -> bool:
     """Whether a pattern written in the code finds the whole of a short sample."""
+    if literal:
+        return pattern in sample and len(pattern) >= len(sample) - 1
     if len(pattern) > MAX_PATTERN:
         return False
     try:

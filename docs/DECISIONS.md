@@ -244,3 +244,49 @@ The large-file hook also skips `uv.lock`: the sample apps' frameworks push it pa
 **Why.** Run on real code before the release, the scanner printed 0, 0, 0 for a project with nothing it reads, among them an MCP server on the low-level `Server` class. That reads as a clean result.
 
 **Alternatives.** Exit with 2: it would fail a pipeline that scans a whole repository where the agent is one folder and the path is wrong for a good reason. Add the entry only when the list is empty: most projects have a `.venv`, so it would rarely show.
+
+## 2026-12-17: A file of the project does not stand in for a library Python would load
+
+**Decision.** `import x` never resolves to a project file when Python has `x` loaded before the project runs (`os`, `sys`, the built-in modules). A folder without `__init__.py` does not replace a module of the standard library. Any other such folder is followed as the project's own, and also as an installed package for what it lacks, so a note about an unsupported framework still appears. Where a folder, or a file under `src/`, has the name of a library the scanner knows a name in (database drivers included), every name is followed both ways. Doing that for every folder was tried on paper and not taken: most projects have folders without `__init__.py`, and each call into one would be listed as code from outside. Where a project file has such a name and lacks what is asked of it, the library is followed. A second function, class or module of one name is analyzed beside the first. Relative imports are unchanged.
+
+**Why.** A security review before the release hid a finding with an empty `os.py`, `requests.py` or `requests/x.py`, and with `def run(): pass` after the real one. Each exited 0 with nothing listed.
+
+**Alternatives.** Note the clash in `not_checked` and keep following the project file: still exits 0. Resolve imports the way one layout would: the scanner does not know what is on the path.
+
+**Accepted.** A file that has a library's name and defines what is asked of it is followed, although in some layouts Python would load the library.
+
+## 2026-12-17: A scan cut short by its own limits exits 2
+
+**Decision.** The output has `complete`. It is false when a file was over the size limit, more routes led to an action than are followed, a route was too long, a function was too long for its checks to be followed, or the analysis did not settle. Then the exit code is 2, `--exit-zero` or not, SARIF says the run did not succeed, and the Action uploads and then fails. Code Python could not load either, and frameworks the scanner does not read, stay in `not_checked` with the exit code unchanged. 1,000 routes are followed from one effect to one model, and routes cut for length count among them.
+
+**Why.** With the limit at 200 routes, 200 tools with a check in front of one without it gave 0 findings and exit 0, so a pipeline passed. At 200, a server with 201 checked tools behind one helper also failed on every run; 1,000 routes take under 2 seconds. This changes "`not_checked` does not fail the GitHub Action" for these cases only.
+
+**Alternatives.** Keep exit 0 with the note: a gate passes what was not checked. A flag to opt in: whoever does not know of it is the one at risk.
+
+## 2026-12-17: One time limit for whatever makes the analysis slow
+
+**Decision.** `scan` and `graph` stop after 600 seconds with exit code 2 (`--timeout`). The conditions carried through one function are capped at 1,000, which keeps memory in step with its length. A function that goes past it has none of its checks counted, is listed in `not_checked`, and leaves the scan unfinished: some findings are read from a condition, so without them one may be missing. Keeping the first ones only was tried: it kept a check and lost that the name was given another value after it.
+
+**Why.** A few lines could keep the analysis or a pattern written in the code busy for minutes, and a long function took gigabytes. One signal stops every such case, one found later too.
+
+**Alternatives.** A limit inside each of the slow places: each new one would be open. A child process: works on Windows, at the price of passing the result back.
+
+**Accepted.** No time limit on Windows, which has no SIGALRM.
+
+## 2026-12-17: Quotes are masked by shape and by name
+
+**Decision.** In quoted code and prompt sentences, text shaped like a key, internal host, private address, email or phone number becomes `***`, and so does text the code gives a secret name by keyword, dictionary key, comparison or assignment, with everything written under such a name (`auth` and `Authorization` count here), and all bytes. A call that was not read is quoted without its arguments.
+
+**Why.** Reports are kept and uploaded to code scanning, and they copied the values they warned about.
+
+**Alternatives.** Quote no code: the reader could not judge a check.
+
+**Accepted.** A password written in prose, or one with no shape and no name, is still quoted.
+
+## 2026-12-17: A `for` loop is still taken to run at least once
+
+**Decision.** Left as it is for 0.1.0, and listed in the README's limits.
+
+**Why.** It is what lets `for r in recipients: if r not in KNOWN: return` count for the whole list. It is wrong when the check or the new value in the loop is about another name and the loop can run zero times. Found while testing the fixes above, and older than them.
+
+**Alternatives.** Carry out of the loop only what is about its own variable: it needs to follow which names come from that variable, and a mistake there hides findings in the other direction. Not a change to make on the day of a release.

@@ -74,7 +74,9 @@ def _replaced(walker: Walker, held: dict[str, Values], found: Redactions) -> Non
             later = [line for line in stores.get(name, []) if line > stmt.lineno]
             if name in written or len(later) != sum(s.lineno > stmt.lineno for s in stmts):
                 break
-            kept |= {t.node for t in walker.interp.deep(walker.ev(stmt.value))}
+            # With the mark the target's name gives the value, as in the run itself.
+            values = walker.named_value(stmt.targets[0], stmt.value, walker.ev(stmt.value))
+            kept |= {t.node for t in walker.interp.deep(values)}
             gone = frozenset(
                 a.node for a in held[name] if isinstance(a, Taint) and a.node not in kept
             )

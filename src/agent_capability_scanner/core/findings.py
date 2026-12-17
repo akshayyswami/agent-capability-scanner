@@ -12,7 +12,7 @@ from agent_capability_scanner.core.graph import GraphBuilder
 from agent_capability_scanner.core.leaks import Leak
 from agent_capability_scanner.core.paths import LIMITED, OPEN, Action, Paths, Way
 from agent_capability_scanner.core.record import LeakEvent
-from agent_capability_scanner.core.sensitive import rules, stems, without_secrets
+from agent_capability_scanner.core.sensitive import quoted, rules, stems
 from agent_capability_scanner.core.values import Site, constants
 from agent_capability_scanner.core.verdicts import WHOLE, Note
 
@@ -211,7 +211,7 @@ class Report:
         topic = stems(about)
         for file, line, sentence in [*sorted(set(own)), *sorted(set(texts))]:
             if stems(sentence) & topic:
-                return {"file": file, "line": line, "text": without_secrets(sentence)}
+                return {"file": file, "line": line, "text": quoted(sentence)}
         return None
 
     def _description(self, action: Action) -> str:

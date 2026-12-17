@@ -536,7 +536,11 @@ class Interpreter:
                 return frozenset({Meth(atom, name)})
             return own
         found: set[Atom] = set()
-        sub = self.project.resolve(f"{atom.name}.{name}" if atom.name else name)
+        library = self.project.library_name(atom.name, name)
+        if library is not None:
+            package, _, member = library.rpartition(".")
+            found |= self.named_attribute(frame, Ext(package), member, site)
+        sub = self.project.local(f"{atom.name}.{name}" if atom.name else name)
         if sub is not None:
             found.add(Mod(sub))
         if atom.name in self.module_env:

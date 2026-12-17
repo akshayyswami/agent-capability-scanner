@@ -230,6 +230,12 @@ PRIVATE_NETS = [
     ipaddress.ip_network(net)
     for net in ("10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "100.64.0.0/10")
 ]
+# Every repeat has a bound, so a long line without a match costs no more than its length.
+EMAIL_TEXT = re.compile(r"(?<![\w.%+-])[\w.%+-]{1,64}@[\w-]{1,63}(?:\.[\w-]{1,63}){1,8}")
+# `+44 7700 900123` and `415-555-0142`. A date does not have this shape.
+PHONE_TEXT = re.compile(
+    r"(?<![\w.])\+\d[\d ().-]{6,18}\d(?!\w)|(?<![\w.-])\(?\d{3}\)?[ .-]\d{3}[ .-]\d{4}(?![\w.-])"
+)
 PLACEHOLDER = re.compile(
     r"^(?:|changeme|change-me|todo|none|null|test|dummy|example|placeholder|xxx+|\*+|\.+"
     r"|<.*>|\{.*\}|\$\{.*\}|your[-_ ].*)$",
@@ -258,8 +264,21 @@ def text_kinds(text: str) -> tuple[LeakKind, ...]:
     return tuple(found)
 
 
+def quoted(text: str) -> str:
+    """Text of the scanned code as a report may repeat it.
+
+    The report says where a key, an internal host, a private address or someone's contact
+    details are written. It is often kept or uploaded, so it must not hold another copy.
+    """
+    text = without_secrets(text)
+    text = HOST_TEXT.sub("***", text)
+    text = IP_TEXT.sub(lambda found: "***" if _private(found[0]) else found[0], text)
+    text = EMAIL_TEXT.sub("***", text)
+    return PHONE_TEXT.sub("***", text)
+
+
 def without_secrets(text: str) -> str:
-    """The text as it may be quoted in a report."""
+    """The text without the keys and passwords that are known by their shape."""
     start = text.find("-----BEGIN ")
     if start >= 0 and SECRET_TEXT.search(text, start):
         text = text[:start] + "***"

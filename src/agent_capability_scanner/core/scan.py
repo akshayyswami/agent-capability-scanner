@@ -5,15 +5,17 @@ from __future__ import annotations
 from collections.abc import Iterable, Mapping
 from typing import Any
 
+from agent_capability_scanner.core import catalog
 from agent_capability_scanner.core.findings import Report
 from agent_capability_scanner.core.graph import GraphBuilder
 from agent_capability_scanner.core.guards import Judge
 from agent_capability_scanner.core.interpreter import Interpreter, run_analysis
 from agent_capability_scanner.core.leaks import leaks
 from agent_capability_scanner.core.paths import Paths
-from agent_capability_scanner.core.project import Project, Skipped
+from agent_capability_scanner.core.project import TOO_LARGE, Project, Skipped
 from agent_capability_scanner.core.redact import redactions
 
+TOO_LONG = "this function is too long for its checks to be followed, so none of them is counted"
 # Without this, a folder the analysis has nothing to say about looks like a clean one.
 NOTHING_TO_FOLLOW = (
     "no model call or tool was found, so no path from outside text to an action was checked"
@@ -37,12 +39,13 @@ def settle(project: Project) -> Interpreter:
 
 def scan(files: Mapping[str, str], skipped: Iterable[tuple[str, str]] = ()) -> dict[str, Any]:
     """Find the risky paths and leaks of a project. The arguments are those of `analyze`."""
-    project = Project(files)
+    project = Project(files, catalog.STAND_INS)
     interp = settle(project)
-    unread = [Skipped(path, 0, reason) for path, reason in skipped]
+    unread = [Skipped(path, 0, reason, limit=reason == TOO_LARGE) for path, reason in skipped]
     builder = GraphBuilder(interp)
     graph = builder.run([*project.skipped, *unread])
-    paths = Paths(builder, Judge(interp))
+    judge = Judge(interp)
+    paths = Paths(builder, judge)
     report = Report(builder, paths, files)
     for action in paths.actions():
         report.add_action(action)
@@ -51,4 +54,13 @@ def scan(files: Mapping[str, str], skipped: Iterable[tuple[str, str]] = ()) -> d
     notes = graph["not_checked"]
     if not graph["model_contexts"] and not graph["tools"]:
         notes = [{"file": ".", "line": 0, "reason": NOTHING_TO_FOLLOW}, *notes]
-    return report.output(notes)
+    too_long = [{"file": f, "line": n, "reason": TOO_LONG} for f, n in judge.too_long()]
+    notes = [*notes, *too_long]
+    result = report.output(notes)
+    # A limit of the scanner's own, as opposed to code that Python could not load either.
+    left_out = [*project.skipped, *unread]
+    # A function too long for its conditions counts: some findings are read from one.
+    cut = paths.overflow or not interp.settled or bool(too_long)
+    cut = cut or any(item.limit for item in left_out)
+    result["complete"] = not cut
+    return result

@@ -38,9 +38,9 @@ runs:
           --format sarif --output "$sarif" || code=$?
         echo "sarif=$sarif" >> "$GITHUB_OUTPUT"
         echo "code=$code" >> "$GITHUB_OUTPUT"
-        # 0 is no findings and 1 is findings. Anything else means the scan did not happen.
-        if [ "$code" -gt 1 ]; then exit "$code"; fi
-        # A crash can also exit with 1. The file is what shows that the scan finished.
+        # 0 is no findings, 1 is findings, 2 is a scan that did not happen or did not finish.
+        if [ "$code" -gt 2 ]; then exit "$code"; fi
+        # A crash can also exit with 1. The file is what shows that there is something to upload.
         [ -s "$sarif" ] || exit 2
     - if: inputs.upload == 'true'
       uses: github/codeql-action/upload-sarif@536ab0cf61cdc964bbc218ac93b5274e7c297b2c # v4.39.7
@@ -52,6 +52,10 @@ runs:
         CODE: ${{ steps.scan.outputs.code }}
         FAIL_ON_FINDINGS: ${{ inputs.fail-on-findings }}
       run: |
+        if [ "$CODE" = 2 ]; then
+          echo "agent-capability-scanner did not finish the scan. See code scanning or the SARIF file."
+          exit 2
+        fi
         if [ "$CODE" = 1 ] && [ "$FAIL_ON_FINDINGS" = true ]; then
           echo "agent-capability-scanner reported findings. See code scanning or the SARIF file."
           exit 1

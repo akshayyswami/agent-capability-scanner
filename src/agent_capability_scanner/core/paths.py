@@ -38,7 +38,8 @@ from agent_capability_scanner.core.verdicts import (
 )
 from agent_capability_scanner.core.watch import CtxKey
 
-MAX_CHAINS = 200
+# Routes looked at from one effect to one model, those cut for length among them.
+MAX_CHAINS = 1000
 MAX_LINKS = 40
 # Model calls that run the tools themselves.
 RUNS_TOOLS = ("langgraph.create_react_agent", "langchain.create_agent", "mcp.server")
@@ -169,13 +170,19 @@ class Paths:
         """Every way the model's output comes to this effect, outermost function first."""
         found: list[Chain] = []
         makers = self.record.contexts[context].functions
+        cut = 0
         todo: list[Chain] = [(Link(occurrence.key, occurrence.site),)]
         while todo:
             chain = todo.pop()
             key = chain[0].key
-            if len(found) >= MAX_CHAINS or len(chain) > MAX_LINKS:
+            if len(found) + cut >= MAX_CHAINS:
                 self.overflow.add(occurrence.effect)
                 break
+            if len(chain) > MAX_LINKS:
+                # Only this route: the others are still to be looked at.
+                self.overflow.add(occurrence.effect)
+                cut += 1
+                continue
             steps = [] if key[2] == TOOL else self.callers.get(key, [])
             carrying = [s for s in steps if context in self._models(s.args)]
             if not carrying and key[0] not in makers:

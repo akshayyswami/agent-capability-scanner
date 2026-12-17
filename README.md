@@ -139,7 +139,7 @@ jobs:
           path: .
 ```
 
-The step fails when there are findings (`fail-on-findings: false` turns that off) and when the scan did not finish. Code that could not be checked is listed in the SARIF file and does not fail the step, so look at that list for a pull request that adds code you do not know. `upload: false` skips code scanning and needs no write permission. The action has not run on GitHub yet.
+The step fails when there are findings (`fail-on-findings: false` turns that off) and when the scan did not finish. Code that could not be checked is listed in the SARIF file and does not fail the step unless a limit of the scanner is the reason, so look at that list for a pull request that adds code you do not know. `upload: false` skips code scanning and needs no write permission. The action has not run on GitHub yet.
 
 ## Configuration
 
@@ -151,8 +151,9 @@ The step fails when there are findings (`fail-on-findings: false` turns that off
 | `--output`, `-o` | print | write to a file; its folder is created |
 | `--exit-zero` | off | exit 0 even when there are findings |
 | `--review FILE` | none | with `--format markdown`: show a review of the findings |
+| `--timeout SECONDS` | `600` | stop with exit code 2 after this long; `0` is no limit; not on Windows |
 
-`agent-capability-scanner graph PATH` prints the capability graph as JSON and takes `-o`.
+`agent-capability-scanner graph PATH` prints the capability graph as JSON and takes `-o` and `--timeout`.
 
 The command reads no environment variable and no settings file from the scanned project. The plugin's wrapper in `bin/` puts its Python environment under `XDG_CACHE_HOME`, or `~/.cache`.
 
@@ -165,6 +166,8 @@ The command reads no environment variable and no settings file from the scanned 
 | `not writing to ...: ... is a symbolic link` | The output file, a folder on the way to it, or something in `.acs-review/` is a link | Look at where it points, then remove it |
 | `no model call or tool was found` in the not checked list | The path holds no model call or tool that the scanner reads. An MCP server on the low-level `Server` class is one it does not read | Point it at the code of the agent, or treat it as not covered |
 | `could not scan ...`, exit code 2 | The scanner itself failed on this code | Please report it with the lines printed above it |
+| `it hit one of its limits`, exit code 2 | A file over 1,000,000 bytes, a function too long for its checks to be followed, more routes to one action than are followed, or values that never settled. The result is written, but it does not cover everything | Read `not_checked`, then split the file or scan a smaller folder |
+| `did not finish within ... seconds`, exit code 2 | Some code takes far longer to analyze than its size suggests, large libraries among it. Nothing is written | Point it at your own code, or raise `--timeout` |
 | `uv is required` | The plugin runs the command with uv | Install [uv](https://docs.astral.sh/uv/) |
 | `... is not a finding of this scan` | The code changed after `review.json` was written | Run the skill again |
 | `... has no line that is exactly REPRODUCED` | A review says `reproduced`, but the script's output does not | Run the script again, or set the verdict to `read` |
@@ -176,7 +179,7 @@ The command reads no environment variable and no settings file from the scanned 
 - The first run through uv downloads the Python packages it needs from PyPI.
 - The skill runs inside your agent. The agent reads your code to check the findings, so that code goes to the model your agent uses, like any file it reads.
 - Reproduction scripts run on your machine, after you say yes.
-- A leak finding does not print the key or address it found. Findings do quote lines of your code and sentences from your prompts, so treat a report like the code.
+- Findings quote lines of your code and sentences from your prompts. In those quotes, keys, passwords, internal host names, private IP addresses, email addresses and phone numbers are replaced with `***` when the scanner recognizes them by shape or by name. It does not recognize every one, so treat a report like the code.
 
 ## How it works
 
@@ -214,7 +217,7 @@ agent-capability-scanner scan PATH --format sarif -o out.sarif  # for code scann
 agent-capability-scanner graph PATH                             # the capability graph as JSON
 ```
 
-`scan` exits with 1 when there are findings (`--exit-zero` turns that off) and with 2 when there was no Python file to read or the scan did not finish. What was not checked does not change the exit code. It is in the output, also in SARIF, and the count is printed.
+`scan` exits with 1 when there are findings (`--exit-zero` turns that off) and with 2 when there was no Python file to read or the scan did not finish, which `--exit-zero` does not turn off. What was not checked is in the output, also in SARIF, and the count is printed. It changes the exit code only when one of the scanner's own limits is the reason.
 
 ## Limits
 
@@ -223,6 +226,7 @@ agent-capability-scanner graph PATH                             # the capability
 - A number kept below a limit counts as limited, whatever the limit is. The argument next to it has to be limited too.
 - Text typed by the person who runs the agent is trusted. In a web app, what visitors send is not.
 - A variable keeps every value it was ever given. Guards are read in order, the values are not, so a finding can name a flow that cannot happen at run time.
+- A `for` loop is taken to run at least once. A check or a new value inside it counts for what comes after, even when it is about another name than the one looped over and the list could be empty.
 - A check on the characters of a shell command is reported as not checked: it stops shell injection, but the model may still pick the target.
 - Names chosen at run time (`getattr` with a computed name, `globals()`, `importlib`) and code passed to `exec` are not followed. They are listed in `not_checked`.
 - In a very large project, what a class method does with `cls` is not followed. The class methods that use it are listed in `not_checked`.
@@ -231,7 +235,7 @@ agent-capability-scanner graph PATH                             # the capability
 - Hidden folders, virtual environments, installed packages, links to folders and compiled code are not read. They are listed in `not_checked`; a hidden folder only when it holds `.py` files.
 - The scan is not a defence against a project written to hide from it. Code can be loaded in ways it does not see, such as from a zip file.
 - The analysis knows common libraries by name. A side effect, a source or a check in a library it does not know is listed in `not_checked` when a tool reaches it, and is missed when the code gives no sign of it.
-- Most projects take seconds. A large one where the same values flow through most of the code can still take minutes.
+- Most projects take seconds. A large one where the same values flow through most of the code can take minutes, and some large libraries run into the time limit. There is no time limit on Windows.
 - It misses what it has no description of, often without saying so. On the unseen programs that was the case for <!-- eval:blind.first_run.scanner.missed_in_silence -->7<!-- /eval --> of the <!-- eval:blind.first_run.scanner.all.missed -->10<!-- /eval --> missed faults. Those causes are fixed, and other code will have others. The [benchmark page](evals/blind/README.md#what-this-scanner-got-wrong) lists them.
 - SQLAlchemy is followed for rows of classes in the project, and for tables and statements built in the code. Rows of a class from somewhere else are listed in `not_checked`. What a class shows through its own `__repr__` or `__str__` is not followed.
 - All measured programs are small. Good results on them do not show good results on a large codebase.

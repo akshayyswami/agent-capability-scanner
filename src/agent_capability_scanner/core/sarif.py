@@ -93,7 +93,7 @@ def sarif(result: Mapping[str, Any], version: str, prefix: str = "") -> dict[str
                 "columnKind": "unicodeCodePoints",
                 "invocations": [
                     {
-                        "executionSuccessful": True,
+                        "executionSuccessful": result["complete"],
                         "toolExecutionNotifications": [
                             _notification(item, prefix) for item in result["not_checked"]
                         ],
