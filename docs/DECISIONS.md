@@ -290,3 +290,11 @@ The large-file hook also skips `uv.lock`: the sample apps' frameworks push it pa
 **Why.** It is what lets `for r in recipients: if r not in KNOWN: return` count for the whole list. It is wrong when the check or the new value in the loop is about another name and the loop can run zero times. Found while testing the fixes above, and older than them.
 
 **Alternatives.** Carry out of the loop only what is about its own variable: it needs to follow which names come from that variable, and a mistake there hides findings in the other direction. Not a change to make on the day of a release.
+
+## 2026-12-17: The security review before 0.1.0 was done by a fresh agent
+
+**Decision.** Three passes over the whole analyzer by an agent that did not write it, each with repros, stand in for `/security-review`.
+
+**Why.** `/security-review` reads only changes that are not yet on the remote, and there was no remote while the analyzer was written. It would have left most of the code unread.
+
+**Accepted.** The fixes after the third pass were not reviewed again. They can only make the scanner report more or exit 2.

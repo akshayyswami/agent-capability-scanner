@@ -3,11 +3,11 @@
 **Map what an AI agent can actually do when it reads something malicious.**
 
 [![CI](https://github.com/akshayyswami/agent-capability-scanner/actions/workflows/ci.yml/badge.svg)](https://github.com/akshayyswami/agent-capability-scanner/actions/workflows/ci.yml)
-[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](https://github.com/akshayyswami/agent-capability-scanner/blob/main/LICENSE)
 
 An AI agent security scanner for teams building LLM apps in Python: it reports which side effects a prompt injection can trigger, whether a check in the code stops it, and where keys, personal data or internal addresses reach a prompt or a log.
 
-![A scan of a sample agent that reads mail and can send it: the report names the unguarded path from the mail to smtplib, line by line](docs/demo.gif)
+![A scan of a sample agent that reads mail and can send it: the report names the unguarded path from the mail to smtplib, line by line](https://raw.githubusercontent.com/akshayyswami/agent-capability-scanner/main/docs/demo.gif)
 
 ## The number
 
@@ -28,7 +28,7 @@ What the table does not say:
 - Of the <!-- eval:blind.first_run.scanner.all.missed -->10<!-- /eval --> faults this scanner missed, <!-- eval:blind.first_run.scanner.missed_in_silence -->7<!-- /eval --> were missed in silence. For the other <!-- eval:blind.first_run.scanner.missed_with_not_checked -->3<!-- /eval --> the output lists a place in that program that was not checked.
 - The set is small and the programs are short. One fault more or less moves recall by about four points.
 
-How the programs were written and labeled, every setting, and what this scanner got wrong: [evals/blind](evals/blind/README.md).
+How the programs were written and labeled, every setting, and what this scanner got wrong: [evals/blind](https://github.com/akshayyswami/agent-capability-scanner/blob/main/evals/blind/README.md).
 
 **Not a blind figure:** after that run, rules were added for the faults that were missed in silence. The scanner as it is in this repo now finds <!-- eval:blind.current.all.found -->23<!-- /eval --> of the <!-- eval:blind.labels -->26<!-- /eval --> faults and reports <!-- eval:blind.current.all.false -->7<!-- /eval --> that are not there (precision <!-- eval:blind.current.all.precision:.2f -->0.77<!-- /eval -->, recall <!-- eval:blind.current.all.recall:.2f -->0.88<!-- /eval -->). These rules were written with the programs in view, so this says nothing about unseen code. The table stays the first run, at commit `<!-- eval:blind.scanner_commit -->16b65e2<!-- /eval -->`.
 
@@ -139,7 +139,7 @@ jobs:
           path: .
 ```
 
-The step fails when there are findings (`fail-on-findings: false` turns that off) and when the scan did not finish. Code that could not be checked is listed in the SARIF file and does not fail the step unless a limit of the scanner is the reason, so look at that list for a pull request that adds code you do not know. `upload: false` skips code scanning and needs no write permission. The action has not run on GitHub yet.
+The step fails when there are findings (`fail-on-findings: false` turns that off) and when the scan did not finish. Code that could not be checked is listed in the SARIF file and does not fail the step unless a limit of the scanner is the reason, so look at that list for a pull request that adds code you do not know. `upload: false` skips code scanning and needs no write permission. It has run on GitHub on a sample app with `upload: false`. The upload to code scanning has not been tried.
 
 ## Configuration
 
@@ -236,7 +236,7 @@ agent-capability-scanner graph PATH                             # the capability
 - The scan is not a defence against a project written to hide from it. Code can be loaded in ways it does not see, such as from a zip file.
 - The analysis knows common libraries by name. A side effect, a source or a check in a library it does not know is listed in `not_checked` when a tool reaches it, and is missed when the code gives no sign of it.
 - Most projects take seconds. A large one where the same values flow through most of the code can take minutes, and some large libraries run into the time limit. There is no time limit on Windows.
-- It misses what it has no description of, often without saying so. On the unseen programs that was the case for <!-- eval:blind.first_run.scanner.missed_in_silence -->7<!-- /eval --> of the <!-- eval:blind.first_run.scanner.all.missed -->10<!-- /eval --> missed faults. Those causes are fixed, and other code will have others. The [benchmark page](evals/blind/README.md#what-this-scanner-got-wrong) lists them.
+- It misses what it has no description of, often without saying so. On the unseen programs that was the case for <!-- eval:blind.first_run.scanner.missed_in_silence -->7<!-- /eval --> of the <!-- eval:blind.first_run.scanner.all.missed -->10<!-- /eval --> missed faults. Those causes are fixed, and other code will have others. The [benchmark page](https://github.com/akshayyswami/agent-capability-scanner/blob/main/evals/blind/README.md#what-this-scanner-got-wrong) lists them.
 - SQLAlchemy is followed for rows of classes in the project, and for tables and statements built in the code. Rows of a class from somewhere else are listed in `not_checked`. What a class shows through its own `__repr__` or `__str__` is not followed.
 - All measured programs are small. Good results on them do not show good results on a large codebase.
 - The stand-in calls one tool per conversation, so the runs do not test what repeated calls could do.
