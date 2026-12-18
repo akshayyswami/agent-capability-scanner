@@ -165,6 +165,8 @@ class Judge:
         self._scopes: dict[CtxKey, Scope] = {}
         self._flows: dict[str, Flow] = {}
         self._reads: dict[str, str] = {}
+        # What a set of checks came to, by function, checks, question and depth.
+        self._answers: dict[tuple[CtxKey, Conds, Question, int], Verdict] = {}
         # Requests whose answer a check depends on.
         self.consulted: set[Site] = set()
 
@@ -201,6 +203,19 @@ class Judge:
     # Combinations -----------------------------------------------------------------------
 
     def all_of(self, scope: Scope, conds: Iterable[Cond], q: Question, depth: int) -> Verdict:
+        """What all of these checks guarantee, worked out once for each function and question.
+
+        The same checks come up again for every path to an action, every exit of a function
+        and every call that leads to it, and nothing in the project changes while they are
+        judged. Only the answer is kept, after it is complete.
+        """
+        checks = tuple(conds)
+        key = (scope.key, checks, q, depth)
+        if key not in self._answers:
+            self._answers[key] = self._all_of(scope, checks, q, depth)
+        return self._answers[key]
+
+    def _all_of(self, scope: Scope, conds: Conds, q: Question, depth: int) -> Verdict:
         found: list[tuple[frozenset[str], Verdict]] = []
         # Names the code gave a value of its own, in order: a later value replaces it.
         own: dict[str, Verdict] = {}

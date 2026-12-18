@@ -318,3 +318,13 @@ The large-file hook also skips `uv.lock`: the sample apps' frameworks push it pa
 **Alternatives.** List the wrapped call as not checked and stop there: honest, but it would leave every such project unread.
 
 **Accepted.** That demo now does not finish in 280 seconds, so the scan exits 2 and says it hit its limit. The time goes to the judge of checks (`guards.py`, `returned` called about 475,000 times for 13 paths), which does the same work again for each call path. That limit was there before; it was hidden because the model call was not seen. Not changed here: caching the judge's answers per call and question is a change to how checks are judged, and wants its own milestone and eval run.
+
+## 2026-12-18: The judge answers a set of checks once
+
+**Decision.** `Judge.all_of` keeps its answer for each function context, set of checks, question and depth, and gives that answer when the same four come up again. How a check is judged did not change. The answers live as long as the scan.
+
+**Why.** The previous entry left the demo's scan too slow and said a cache wants its own eval run. Anthropic's public computer-use demo took 581 seconds on this machine and takes half a second now, with the same JSON byte for byte. The judge went through the same checks again for every path. Each exit of a function carries the calls made before it, and each of those calls judges the callee's exits again, down to the depth limit of 5. In 60 seconds on the demo, `returned` was called about 1.6 million times for 2,119 different combinations of function, call, question and depth. Nothing changes between two answers: judging does not write to the interpreter (its tables were compared before and after on 65 projects), so the second answer is the first. Checked against the old code: the 20 sample apps and 40 blind programs give the same output byte for byte, `make evals` gives the same figures, and with each stored answer recomputed with nothing stored there was no difference (74 on the 65 folders, 1,094 on the demo).
+
+**Alternatives.** Keep the answer of `returned` only: the demo took 9 seconds, and the same checks still come in through the other routes. Keep it for one condition at a time: 0.7 seconds, more entries. Leave the depth out of the key: an answer cut short at the limit would stand in for one that was not. A lower depth limit, which changes verdicts. A longer time limit, which leaves the scan as slow.
+
+**Accepted.** The scan holds one answer for each different question it asks, a few thousand on the demo. A lookup hashes the checks. The demo itself reports no finding and five items in `not_checked`; this entry does not change what the scan says about it.
