@@ -308,3 +308,13 @@ The large-file hook also skips `uv.lock`: the sample apps' frameworks push it pa
 **Alternatives.** Ask the user for the package name: one more option for a case the folder name already answers. Take the folder's name for the bare name too: `import agents` could be the installed SDK in a project that lacks the name, and a wrong guess there hides a framework.
 
 **Accepted.** A project that is a namesake of an unsupported framework, scanned from inside, and that imports a module it also has, is read as its own. Python would load the project's first if its parent is on the path.
+
+## 2026-12-18: Model calls through `with_raw_response`, `with_streaming_response` and `with_options` are read
+
+**Decision.** `client.messages.with_raw_response.create(...)` and the streaming form are the model call they wrap, for the Anthropic and OpenAI SDKs. `client.with_options(...)` and `client.copy(...)` are a client of the same SDK. `raw.parse()` already carries what the model wrote, so nothing else changed.
+
+**Why.** The public computer-use demo from Anthropic calls the model only this way. It scanned as "0 findings, no model call or tool was found" and exited 0, though it runs shell commands for the model. Found while looking for a project with findings to run the skill on.
+
+**Alternatives.** List the wrapped call as not checked and stop there: honest, but it would leave every such project unread.
+
+**Accepted.** That demo now does not finish in 280 seconds, so the scan exits 2 and says it hit its limit. The time goes to the judge of checks (`guards.py`, `returned` called about 475,000 times for 13 paths), which does the same work again for each call path. That limit was there before; it was hidden because the model call was not seen. Not changed here: caching the judge's answers per call and question is a change to how checks are judged, and wants its own milestone and eval run.

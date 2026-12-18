@@ -236,8 +236,12 @@ STARTS = _all_starts(
 )
 # The calls on a client that are told apart by all their names.
 CHAINS = {
-    providers.OPENAI: _all_starts(providers.OPENAI_METHODS),
-    providers.ANTHROPIC: _all_starts(providers.ANTHROPIC_METHODS),
+    providers.OPENAI: _all_starts(
+        providers.OPENAI_METHODS | providers.wrapped(providers.OPENAI_METHODS)
+    ),
+    providers.ANTHROPIC: _all_starts(
+        providers.ANTHROPIC_METHODS | providers.wrapped(providers.ANTHROPIC_METHODS)
+    ),
 }
 
 

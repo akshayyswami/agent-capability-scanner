@@ -6,6 +6,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ### Fixed
 
+- A model call made through `with_raw_response` or `with_streaming_response` (`client.messages.with_raw_response.create(...)`, `client.chat.completions.with_streaming_response.create(...)`) was not read as a model call, and nothing was listed for it. A project that only called the model this way scanned as having no model call. It is now the call it wraps, for the Anthropic and OpenAI SDKs. `client.with_options(...)` and `client.copy(...)` are read as a client of the same SDK too; before, a call through one was reported as no model call found.
 - A project's own `agents` package, or one named like another unsupported framework, was reported as that framework when a file did `from agents.agent import Agent`. A name that the project's own module provides is no longer read as a module of the framework. A name it lacks is still reported.
 - A folder scanned from inside, with an `__init__.py` in it, is the package its own files import by its folder name. `agents.agent` in `agents/check.py` is the project's `agent.py`, not the installed `agents` package. A folder named like a known package or a standard library module, a folder without `__init__.py`, and the bare name (`import agents`) are not taken this way.
 

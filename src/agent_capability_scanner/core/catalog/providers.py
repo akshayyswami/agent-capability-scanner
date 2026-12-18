@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+from collections.abc import Iterable
 
 from agent_capability_scanner.core.catalog.base import (
     CallCtx,
@@ -90,6 +91,24 @@ ANTHROPIC_METHODS = {
     "beta.messages.parse",
     "beta.messages.tool_runner",
 }
+# Both SDKs offer every method also as `messages.with_raw_response.create`, which returns the raw
+# response (`.parse()` gives the message) and as `with_streaming_response`: the same model call.
+WRAPPERS = ("with_raw_response", "with_streaming_response")
+
+
+def wrapped(methods: Iterable[str]) -> set[str]:
+    """`messages.create` as `messages.with_raw_response.create` and with the other wrapper."""
+    found = set()
+    for name in methods:
+        head, _, last = name.rpartition(".")
+        found |= {f"{head}.{wrapper}.{last}" for wrapper in WRAPPERS}
+    return found
+
+
+def unwrapped(member: str) -> str:
+    return ".".join(part for part in member.split(".") if part not in WRAPPERS)
+
+
 BEDROCK_METHODS = {
     "converse",
     "converse_stream",
@@ -193,15 +212,25 @@ def _anthropic(ctx: CallCtx) -> Values:
     return frozenset({ctx.new(ANTHROPIC)})
 
 
+# `client.with_options(timeout=5)` and `client.copy(...)` give a client of the same SDK.
+DERIVED = ("with_options", "copy")
+
+
 def _openai_method(inst: Inst, ctx: CallCtx) -> Values | None:
-    if inst.member in OPENAI_METHODS:
-        return model_call(ctx, f"openai.{inst.member}", "openai")
+    if inst.member in DERIVED:
+        return frozenset({ctx.new(OPENAI)})
+    member = unwrapped(inst.member)
+    if member in OPENAI_METHODS:
+        return model_call(ctx, f"openai.{member}", "openai")
     return None
 
 
 def _anthropic_method(inst: Inst, ctx: CallCtx) -> Values | None:
-    if inst.member in ANTHROPIC_METHODS:
-        return model_call(ctx, f"anthropic.{inst.member}", "anthropic")
+    if inst.member in DERIVED:
+        return frozenset({ctx.new(ANTHROPIC)})
+    member = unwrapped(inst.member)
+    if member in ANTHROPIC_METHODS:
+        return model_call(ctx, f"anthropic.{member}", "anthropic")
     return None
 
 
