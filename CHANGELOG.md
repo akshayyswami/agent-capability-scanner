@@ -4,6 +4,8 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+## [0.1.1] - 2026-12-18
+
 ### Fixed
 
 - A scan could take minutes where functions call functions that call others, because the judge of checks did the same work again for every path to an action. Anthropic's public computer-use demo took 581 seconds and now takes under a second. The judge keeps its answer for each function, set of checks and question. What is reported is the same: the 20 sample apps, the 40 blind programs and that demo give the same JSON byte for byte, and the figures from `make evals` do not change.

@@ -1,6 +1,6 @@
 [project]
 name = "agent-capability-scanner"
-version = "0.1.0"
+version = "0.1.1"
 description = "Map what an AI agent can actually do when it reads something malicious."
 readme = "README.md"
 license = "MIT"
