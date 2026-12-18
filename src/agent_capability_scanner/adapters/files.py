@@ -25,6 +25,8 @@ class ProjectFiles:
 
     files: dict[str, str] = field(default_factory=dict)
     skipped: list[tuple[str, str]] = field(default_factory=list)
+    # The name of the root folder when it holds an `__init__.py`, which its files import it by.
+    package: str | None = None
 
 
 def read_project(root: Path) -> ProjectFiles:
@@ -40,6 +42,8 @@ def read_project(root: Path) -> ProjectFiles:
     if root.is_file():
         _read(root, root.name, found)
         return found
+    if (root / "__init__.py").is_file():
+        found.package = root.name
     for folder, dirs, names in os.walk(root, followlinks=False):
         kept = []
         for name in sorted(dirs):

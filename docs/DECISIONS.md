@@ -298,3 +298,13 @@ The large-file hook also skips `uv.lock`: the sample apps' frameworks push it pa
 **Why.** `/security-review` reads only changes that are not yet on the remote, and there was no remote while the analyzer was written. It would have left most of the code unread.
 
 **Accepted.** The fixes after the third pass were not reviewed again. They can only make the scanner report more or exit 2.
+
+## 2026-12-18: A folder scanned from inside is its own package
+
+**Decision.** When the scanned folder holds an `__init__.py`, `name.module` in its files, with `name` the folder's name, is read as the project's `module`. The adapter passes the name; `core/` does no I/O. Not taken: the bare name, a name that is a known package or a standard library module, and a folder without `__init__.py`. Separately, `from m import x` no longer notes an unsupported framework for `m.x` when the project's own `m` provides `x`.
+
+**Why.** Scanning the `agents` folder of a public quickstart reported its own `from agents.agent import Agent` as the OpenAI Agents SDK. Python resolves it to the project when the parent folder is on the path, which is how that folder is used. The second change is the same bug seen from the folder above: a project package named like a framework was reported whenever a file imported a name from it.
+
+**Alternatives.** Ask the user for the package name: one more option for a case the folder name already answers. Take the folder's name for the bare name too: `import agents` could be the installed SDK in a project that lacks the name, and a wrong guess there hides a framework.
+
+**Accepted.** A project that is a namesake of an unsupported framework, scanned from inside, and that imports a module it also has, is read as its own. Python would load the project's first if its parent is on the path.

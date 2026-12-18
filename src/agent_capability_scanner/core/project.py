@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import keyword
 import sys
 import warnings
 from collections.abc import Iterable, Mapping, Set
@@ -115,7 +116,12 @@ def module_name(path: str) -> str:
 class Project:
     """Every module of the project, indexed for the analysis."""
 
-    def __init__(self, files: Mapping[str, str], libraries: Set[str] = frozenset()) -> None:
+    def __init__(
+        self,
+        files: Mapping[str, str],
+        libraries: Set[str] = frozenset(),
+        package: str | None = None,
+    ) -> None:
         self.libraries = libraries
         self._bound: dict[str, frozenset[str]] = {}
         self.modules: dict[str, Module] = {}
@@ -134,6 +140,23 @@ class Project:
             for m in self.modules.values()
             for depth in range(1, m.name.count(".") + 1)
         }
+        self.root_package = self._root_package(package)
+
+    def _root_package(self, name: str | None) -> str | None:
+        """The name the project's own files import its root folder by, if it is a package.
+
+        A folder with an `__init__.py` is a package, and the files in it import each other as
+        `name.module` when its parent is on the path. Without this, a scan from inside the folder
+        reads those imports as an installed package of that name. The name of a known package or
+        of the standard library is not taken: the folder may be a namesake of what runs.
+        """
+        if name is None or "" not in self.modules:
+            return None
+        if not name.isidentifier() or keyword.iskeyword(name):
+            return None
+        if name in self.libraries or name in sys.stdlib_module_names or name in ALWAYS_LOADED:
+            return None
+        return name
 
     def _add(self, path: str, source: str) -> None:
         if len(source.encode("utf-8", errors="replace")) > MAX_FILE_BYTES:
@@ -175,6 +198,11 @@ class Project:
                 full = name + dotted.removeprefix(alias)
                 if full in self.modules or full in self.packages:
                     return full
+        # Only a module under the folder: the bare name may be an installed package instead.
+        if self.root_package is not None and dotted.startswith(self.root_package + "."):
+            inner = dotted.removeprefix(self.root_package + ".")
+            if inner in self.modules or inner in self.packages:
+                return inner
         return None
 
     def library_name(self, module: str, name: str) -> str | None:

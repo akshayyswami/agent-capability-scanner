@@ -232,6 +232,7 @@ agent-capability-scanner graph PATH                             # the capability
 - In a very large project, what a class method does with `cls` is not followed. The class methods that use it are listed in `not_checked`.
 - Secrets and personal data are recognized by the name of the variable, setting, field or column in the text of a query, and by the shape of text written in the code. A key in a field called `value` is missed, and so is what `SELECT *` returns. `print` does not count as a log.
 - A request to a fixed address is judged by the named fields the model fills in. When the model picks the address, only the address is judged.
+- A folder scanned on its own is taken as the package of its name only if it holds an `__init__.py`. Then `import agents.agent` inside it is the project's own `agent.py`. The bare name (`import agents`) and the name of a known package or standard library module are still read as the installed package, and are listed in `not_checked` when that package is not analyzed.
 - Hidden folders, virtual environments, installed packages, links to folders and compiled code are not read. They are listed in `not_checked`; a hidden folder only when it holds `.py` files.
 - The scan is not a defence against a project written to hide from it. Code can be loaded in ways it does not see, such as from a zip file.
 - The analysis knows common libraries by name. A side effect, a source or a check in a library it does not know is listed in `not_checked` when a tool reaches it, and is missed when the code gives no sign of it.

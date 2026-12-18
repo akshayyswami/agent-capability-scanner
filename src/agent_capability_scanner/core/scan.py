@@ -37,9 +37,13 @@ def settle(project: Project) -> Interpreter:
     return interp
 
 
-def scan(files: Mapping[str, str], skipped: Iterable[tuple[str, str]] = ()) -> dict[str, Any]:
+def scan(
+    files: Mapping[str, str],
+    skipped: Iterable[tuple[str, str]] = (),
+    package: str | None = None,
+) -> dict[str, Any]:
     """Find the risky paths and leaks of a project. The arguments are those of `analyze`."""
-    project = Project(files, catalog.STAND_INS)
+    project = Project(files, catalog.STAND_INS, package)
     interp = settle(project)
     unread = [Skipped(path, 0, reason, limit=reason == TOO_LARGE) for path, reason in skipped]
     builder = GraphBuilder(interp)

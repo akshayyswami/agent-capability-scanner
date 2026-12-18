@@ -73,7 +73,7 @@ def graph(path: ProjectPath, output: Output = None, timeout: Seconds = TIMEOUT) 
     try:
         with _within(timeout):
             project = read_project(path)
-            found = analyze(project.files, project.skipped)
+            found = analyze(project.files, project.skipped, project.package)
     except _OutOfTime:
         _too_slow(timeout)
     except Exception as error:
@@ -118,7 +118,7 @@ def scan(
             if not project.files and not unread:
                 typer.echo(f"no Python files in {path}", err=True)
                 raise typer.Exit(2)
-            result = scan_files(project.files, project.skipped)
+            result = scan_files(project.files, project.skipped, project.package)
     except typer.Exit:
         raise
     except _OutOfTime:

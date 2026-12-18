@@ -4,6 +4,11 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Fixed
+
+- A project's own `agents` package, or one named like another unsupported framework, was reported as that framework when a file did `from agents.agent import Agent`. A name that the project's own module provides is no longer read as a module of the framework. A name it lacks is still reported.
+- A folder scanned from inside, with an `__init__.py` in it, is the package its own files import by its folder name. `agents.agent` in `agents/check.py` is the project's `agent.py`, not the installed `agents` package. A folder named like a known package or a standard library module, a folder without `__init__.py`, and the bare name (`import agents`) are not taken this way.
+
 ### Changed
 
 - The README installs the command from PyPI.

@@ -352,10 +352,14 @@ class Walker(Expressions):
         else:
             base = stmt.module or ""
             self._note_framework(base, stmt, [alias.name for alias in stmt.names])
+            ours = self.project.resolve(base) if base else None
             for alias in stmt.names:
+                # A name that the project's own module provides is not a module of a framework.
+                if ours is not None and self.project.has(ours, alias.name):
+                    continue
                 # `from google import genai` names the package in the alias, not the module.
                 self._note_framework(f"{base}.{alias.name}", stmt)
-            base = self.project.resolve(base) if base else None
+            base = ours
             if base is None:
                 for alias in stmt.names:
                     if alias.name != "*":
