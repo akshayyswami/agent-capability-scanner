@@ -21,6 +21,7 @@ from agent_capability_scanner.core.report import markdown
 from agent_capability_scanner.core.review import REPRODUCED, Review, ReviewError, parse
 from agent_capability_scanner.core.sarif import sarif
 from agent_capability_scanner.core.scan import scan as scan_files
+from agent_capability_scanner.core.unregistered import KIND as UNREGISTERED
 
 # A reproduction prints this on a line of its own when the side effect was recorded.
 SHOWN = "REPRODUCED"
@@ -132,11 +133,14 @@ def scan(
         _write_text(markdown(result, __version__, path.resolve().name, reviews), output)
     else:
         _write(result, output)
-    typer.echo(
+    summary = (
         f"findings: {len(result['findings'])}, limited by code: {len(result['guarded'])},"
-        f" not checked: {len(result['not_checked'])}",
-        err=True,
+        f" not checked: {len(result['not_checked'])}"
     )
+    tools = sum(1 for note in result["not_checked"] if note.get("kind") == UNREGISTERED)
+    if tools:
+        summary += f", unregistered tools: {tools}"
+    typer.echo(summary, err=True)
     if not result["complete"]:
         _fail("the scan did not finish: it hit one of its limits, listed under not_checked")
     if result["findings"] and not exit_zero:

@@ -60,6 +60,8 @@ select = ["E", "W", "F", "I", "B", "UP", "SIM", "RUF", "S", "PT", "C4", "N", "PT
 "evals/**" = ["S101"]
 # Sample apps with planted faults. The insecure calls are the point.
 "evals/fixtures/**" = ["S"]
+# Apps for the listing of unregistered tools. They are inputs too, and they run commands.
+"evals/unregistered/apps/**" = ["S", "RUF012"]
 # Small copies of packages that are not installed, for the runs of the blind set.
 "evals/blind/runs/standins/**" = ["S", "UP046"]
 
@@ -71,7 +73,12 @@ strict = true
 python_version = "3.12"
 files = ["src", "tests", "evals"]
 # The sample apps are inputs to the scanner, written the way app code usually is.
-exclude = ["^evals/fixtures/", "^evals/blind/apps/", "^evals/blind/runs/standins/"]
+exclude = [
+    "^evals/fixtures/",
+    "^evals/blind/apps/",
+    "^evals/blind/runs/standins/",
+    "^evals/unregistered/apps/",
+]
 mypy_path = ["src", "evals"]
 explicit_package_bases = true
 

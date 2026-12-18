@@ -1,0 +1,93 @@
+# What a scan must list as a tool that nothing registers, and what it must leave alone.
+#
+# Written before the listing existed. The apps were written by the author of the rule, so this
+# says that the rule does what it says, not how it does on other code. `tool` is the name the
+# entry carries (a class name, or a function name) and `shape` how it was recognized.
+must_list:
+  - id: U01
+    input: evals/unregistered/apps/app_01
+    tool: FileWriteTool
+    shape: class
+    reason: A class on a base named Tool, with a name, a schema and a method that writes a file. No model call offers it.
+  - id: U02
+    input: evals/unregistered/apps/app_03
+    tool: run_command
+    shape: decorator
+    reason: A LangChain @tool function that starts a shell command, in a library no agent loads.
+  - id: U03
+    input: evals/unregistered/apps/app_03
+    tool: save_note
+    shape: decorator
+    reason: A second @tool function in the same file, which writes a file. Each tool is listed on its own.
+  - id: U04
+    input: evals/unregistered/apps/app_05
+    tool: delete_folder
+    shape: schema
+    reason: A tool schema (name and input_schema) that no model call receives, and the function of that name, which deletes a folder.
+  - id: U05
+    input: evals/unregistered/apps/app_07
+    tool: Bash
+    shape: class
+    reason: A class that sets a name and to_params, with no Tool base. The shell is started two calls deeper, in a helper class.
+  - id: U06
+    input: evals/unregistered/apps/app_09
+    tool: purge_old_rows
+    shape: decorator
+    reason: A function_tool of the OpenAI Agents SDK, which the scanner does not read, that deletes database rows.
+  - id: U07
+    input: evals/unregistered/apps/app_11
+    tool: GitLog
+    shape: class
+    reason: A class with a name and an input_schema and no base, that starts a program.
+  - id: U08
+    input: evals/unregistered/apps/app_13
+    tool: ExportTool
+    shape: class
+    reason: An agent in the same project offers another tool to a model. This one is offered to nothing and writes a file.
+  - id: U09
+    input: evals/unregistered/apps/app_15
+    tool: delete_ticket
+    shape: decorator
+    reason: An Anthropic beta_tool function that deletes rows in a database.
+  - id: U10
+    input: evals/unregistered/apps/app_17
+    tool: MoveFileTool
+    shape: class
+    reason: A subclass of the LangChain BaseTool, never made or offered, that moves a file.
+  - id: U11
+    input: evals/unregistered/apps/app_19
+    tool: export
+    shape: decorator
+    reason: A LangChain @tool function whose file write is in a helper of another module.
+
+must_allow:
+  - id: A01
+    input: evals/unregistered/apps/app_02
+    reason: The same functions as one of the planted apps, with no decorator, and documented the way a tool is. Helpers have effects.
+  - id: A02
+    input: evals/unregistered/apps/app_04
+    reason: A class on a Tool base with a name and a schema, that has no side effect.
+  - id: A03
+    input: evals/unregistered/apps/app_06
+    reason: A command line with documented helpers and a table of commands with names and descriptions.
+  - id: A04
+    input: evals/unregistered/apps/app_08
+    reason: A class with a name and a description and no schema or Tool base. It is a command, not a tool.
+  - id: A05
+    input: evals/unregistered/apps/app_10
+    reason: A LangChain tool that a LangGraph agent is given. The scan follows it, so it is not an unregistered tool.
+  - id: A06
+    input: evals/unregistered/apps/app_12
+    reason: A function with a decorator named function_tool that the project defines itself, not the one of a library.
+  - id: A07
+    input: evals/unregistered/apps/app_14
+    reason: A class with a name and a description and a method that writes a file. A report writer, not a tool.
+  - id: A08
+    input: evals/unregistered/apps/app_16
+    reason: A menu of names and descriptions with no schema, and a function that deletes a folder.
+  - id: A09
+    input: evals/unregistered/apps/app_18
+    reason: A class on a base named Toolkit, which does not end in Tool, with a name and a description.
+  - id: A10
+    input: evals/unregistered/apps/app_20
+    reason: The body of an Anthropic tool with no decorator, called from main. A documented helper.

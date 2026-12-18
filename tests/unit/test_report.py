@@ -254,7 +254,18 @@ def hostile_result(text: str) -> dict[str, Any]:
     finding["path"][0]["what"] = text
     finding["path"][0]["file"] = text
     finding["model_controls"] = {text: [text]}
-    data["not_checked"] = [{"file": text, "line": 1, "reason": text}]
+    data["not_checked"] = [
+        {"file": text, "line": 1, "reason": text},
+        {
+            "file": text,
+            "line": 2,
+            "reason": text,
+            "kind": "unregistered-tool",
+            "tool": text,
+            "shape": "class",
+            "effects": [],
+        },
+    ]
     return data
 
 

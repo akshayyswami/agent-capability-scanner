@@ -4,6 +4,16 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+
+- Code that looks like a tool, can have a side effect, and that no model call or tool list offers is now listed in `not_checked`, with the tool's name, what it can do and where. Before, a library of tools or a tool class that a registry elsewhere hands to the model scanned as "0 findings" with nothing listed. The shapes: a function decorated as a tool by LangChain, Anthropic, the OpenAI Agents SDK, CrewAI, smolagents, Strands, Semantic Kernel or the Claude Agent SDK; a class on a base named `...Tool` or one with a `name` and a schema; a function named in a tool schema that no model call receives. An ordinary helper, a command class with a name and a description, and a tool shape with no effect are not listed. The entry is not a finding, and the exit code and `complete` do not change, so a gate that reads only the exit code still passes.
+- Each such entry has `kind: "unregistered-tool"`, `tool`, `shape` and `effects` in the JSON. The summary line adds `, unregistered tools: N` when there are any. The Markdown report has a section "Tools that nothing registers". SARIF has a notification of its own for them.
+- `evals/unregistered/`: 10 apps with 11 planted tools and 10 twins. On the unchanged scanner 0 of 11 were listed; now 11 of 11 and no twin. `make evals` fails on a missed tool or a listed twin, and the README quotes the figures. They come from apps written by the author of the rule.
+
+### Not changed
+
+- The output for the 20 sample apps and the 40 blind programs, and the `graph` output, are the same byte for byte. Every figure in `make evals` is the same except the new ones.
+
 ## [0.1.1] - 2026-12-18
 
 ### Fixed

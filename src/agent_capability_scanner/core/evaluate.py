@@ -271,6 +271,7 @@ class Walker(Expressions):
     def decorate(self, decorator: ast.expr, target: Values, stmt: ast.stmt) -> Values:
         found = self.ev(decorator)
         place = self.site(decorator)
+        self.note_decorator(decorator, found, stmt)
         if not found:
             return self.undecorated(place, target)
         result: set[Atom] = set()
@@ -288,6 +289,17 @@ class Walker(Expressions):
         if result:
             self.wrapper(place, unknown=False)
         return frozenset(result)
+
+    def note_decorator(self, decorator: ast.expr, found: Values, stmt: ast.stmt) -> None:
+        """Write down which outside code decorates a function, for the list of unregistered tools.
+
+        `@tool` gives the name. `@tool(...)` is a call, so the name of what is called is read.
+        """
+        if isinstance(decorator, ast.Call):
+            found = self.ev(decorator.func)
+        for atom in found:
+            if isinstance(atom, Ext):
+                self.interp.decorated.setdefault(self.project.quals[id(stmt)], set()).add(atom.path)
 
     def undecorated(self, place: Site, target: Values) -> Values:
         """The bare function, once it is certain that the decorator's result is not known.

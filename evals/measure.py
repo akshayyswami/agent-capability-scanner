@@ -1,11 +1,13 @@
 """Print ONE JSON object holding every number the README quotes.
 
-Three things are measured. The labeled apps: how many there are, and whether a run of each app
+Four things are measured. The labeled apps: how many there are, and whether a run of each app
 shows what its label says. This scanner on those apps: precision, recall, and how many
-findings name the right guard class and the right function. And the blind set in `blind/`: the
-recorded first run of three scanners, and this scanner as it is now. A label that a run does
-not show, a planted fault the scanner misses, a finding on a clean twin, or a blind set that
-does not match its record makes this exit non-zero.
+findings name the right guard class and the right function. The blind set in `blind/`: the
+recorded first run of three scanners, and this scanner as it is now. And the apps in
+`unregistered/`: tool-shaped code that no model call offers has to be listed, and its twins
+must not be. A label that a run does not show, a planted fault the scanner misses, a finding
+on a clean twin, a tool that is not listed, a twin that is, or a blind set that does not match
+its record makes this exit non-zero.
 
 Deterministic: the model is a stand-in, nothing is sent over the network.
 """
@@ -21,6 +23,7 @@ from harness.labels import Corpus, load
 from harness.proofs import APPS, PROOFS, Observation, observe
 from scan_corpus import scan_corpus
 from score import score
+from unregistered.figures import measure_unregistered
 
 
 def unproven(corpus: Corpus, seen: dict[str, Observation]) -> list[str]:
@@ -91,7 +94,8 @@ def measure() -> tuple[dict[str, object], list[str]]:
         seen = {app: observe(app) for app in sorted(folders)}
         blind, not_as_recorded = measure_blind()
     scored, wrong = scanner(corpus)
-    problems = [*unproven(corpus, seen), *wrong, *not_as_recorded]
+    unregistered, unlisted = measure_unregistered()
+    problems = [*unproven(corpus, seen), *wrong, *not_as_recorded, *unlisted]
     faulty = {fault.app for fault in corpus.faults}
     figures: dict[str, object] = {
         "faulty_apps": len(faulty),
@@ -101,6 +105,7 @@ def measure() -> tuple[dict[str, object], list[str]]:
         "problems": len(problems),
         "scanner": scored,
         "blind": blind,
+        "unregistered": unregistered,
     }
     return figures, problems
 

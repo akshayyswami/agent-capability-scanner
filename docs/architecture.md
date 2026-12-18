@@ -75,6 +75,7 @@ flowchart LR
 
 `core/scan.py` runs the steps below. The graph itself does not change: a guard belongs to one path, and the same side effect can be guarded on one path and open on another.
 
+- `core/unregistered.py`: after the graph is built and before the paths are judged, lists tool-shaped code that no tool or model of the graph reaches and that has an effect, as `not_checked` entries (`kind: "unregistered-tool"`). It reads the graph's edges, the call table, the classes of the project and `Interpreter.decorated` (the outside names that decorate each function, written during the analysis and read by nothing else). It starts only if some effect has no `does` or `drives` edge, and it never makes a finding. The graph and the `graph` command do not show it.
 - `core/redact.py`: values only grow while the analysis runs, so it cannot forget a key halfway. If the first run saw one taken out of a text, the analysis runs a second time with that knowledge.
 - `core/paths.py`: walks back from each side effect through its callers to the model, and from the model to the outside text. Every way is judged on its own, and the least protected one is reported.
 - `core/targets.py`: which arguments of a side effect decide what it does, and which are only text.

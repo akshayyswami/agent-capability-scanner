@@ -734,5 +734,16 @@
     "precision": 1.0,
     "recall": 1.0,
     "true_positives": 14
+  },
+  "unregistered": {
+    "apps": 20,
+    "false_listings": 0,
+    "labels": 11,
+    "listed": 11,
+    "missed": 0,
+    "planted_apps": 10,
+    "shape_right": 11,
+    "twin_apps": 10,
+    "twins_listed": 0
   }
 }

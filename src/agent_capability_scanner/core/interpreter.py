@@ -192,6 +192,9 @@ class Interpreter:
         self.module_env: dict[str, Cells[str]] = {n: Cells() for n in project.modules}
         self.class_env: defaultdict[str, Cells[str]] = defaultdict(Cells)
         self.class_ext_bases: dict[str, set[str]] = {}
+        # The names of outside code that decorate each function (`langchain_core.tools.tool`).
+        # Only `unregistered.py` reads it, after the analysis.
+        self.decorated: dict[str, set[str]] = {}
         self.envs: dict[CtxKey, Cells[str]] = {}
         self.params: dict[CtxKey, Cells[str]] = {}
         self.returns: Cells[CtxKey] = Cells()

@@ -311,20 +311,28 @@ class Report:
 
     # Output -----------------------------------------------------------------------------
 
-    def output(self, graph_not_checked: Iterable[dict[str, Any]]) -> dict[str, Any]:
+    def output(
+        self,
+        graph_not_checked: Iterable[dict[str, Any]],
+        unregistered: Iterable[dict[str, Any]] = (),
+    ) -> dict[str, Any]:
+        """The result. `unregistered` entries carry more than a place and a reason."""
         for item in graph_not_checked:
             self.not_checked.add((item["file"], item["line"], item["reason"]))
         for effect in sorted(self.paths.overflow):
             site = self.record.effects[effect].site
             self._unclear(site.file, site.line, "too many ways lead here to check each of them")
+        notes = [
+            {"file": file, "line": line, "reason": reason}
+            for file, line, reason in sorted(self.not_checked)
+        ]
+        notes += unregistered
+        notes.sort(key=lambda note: (note["file"], note["line"], note["reason"]))
         return {
             "schema": SCHEMA,
             "findings": _numbered(self.findings),
             "guarded": _numbered(self.guarded),
-            "not_checked": [
-                {"file": file, "line": line, "reason": reason}
-                for file, line, reason in sorted(self.not_checked)
-            ],
+            "not_checked": notes,
         }
 
 

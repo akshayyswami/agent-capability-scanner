@@ -12,6 +12,7 @@ from collections.abc import Iterable, Mapping
 from typing import Any
 
 from agent_capability_scanner.core.review import NOT_CONFIRMED, READ, REPRODUCED, Review
+from agent_capability_scanner.core.unregistered import KIND as UNREGISTERED
 
 # A graph with more paths than this cannot be read. The rest are counted.
 UNFINISHED = (
@@ -20,6 +21,7 @@ UNFINISHED = (
 )
 MAX_DRAWN = 25
 MAX_PLACES = 10
+MAX_TOOLS = 50
 MAX_LABEL = 80
 UNGUARDED = "unguarded"
 PROMPT_ONLY = "prompt-only"
@@ -36,6 +38,8 @@ def markdown(
     findings = result["findings"]
     actions = [f for f in findings if f["category"] == "action"]
     leaks = [f for f in findings if f["category"] != "action"]
+    tools = [n for n in result["not_checked"] if n.get("kind") == UNREGISTERED]
+    others = [n for n in result["not_checked"] if n.get("kind") != UNREGISTERED]
     out = [
         "# Agent capability report",
         "",
@@ -52,10 +56,20 @@ def markdown(
     out += _graph([*actions, *result["guarded"]])
     if not findings:
         out += ["", "No findings. Look at what was not checked before reading this as safe."]
+        if tools:
+            one = len(tools) == 1
+            out += [
+                "",
+                f"{len(tools)} {'piece' if one else 'pieces'} of code that"
+                f" {'looks like a tool and' if one else 'look like tools and'} that no model call"
+                f" offers {'was' if one else 'were'} not checked."
+                f" {'It is' if one else 'They are'} listed below.",
+            ]
     out += _actions(actions, reviews)
     out += _leaks(leaks, reviews)
     out += _limited(result["guarded"])
-    out += _not_checked(result["not_checked"])
+    out += _unregistered(tools)
+    out += _not_checked(others)
     return "\n".join(out) + "\n"
 
 
@@ -198,6 +212,25 @@ def _limited(guarded: list[Mapping[str, Any]]) -> list[str]:
         sink = entry["sink"]
         limits = "; ".join(f"{_place(note)} {_text(note['what'])}" for note in entry["limits"])
         out.append(f"| {sink['kind']} through {_code(sink['api'])} | {_place(sink)} | {limits} |")
+    return out
+
+
+def _unregistered(tools: list[Mapping[str, Any]]) -> list[str]:
+    if not tools:
+        return []
+    out = [
+        "",
+        "## Tools that nothing registers",
+        "",
+        "Code that looks like a tool and can have a side effect, but that no model call or tool"
+        " list the scanner reads offers. The scan has no path to it, so it is not a finding and"
+        " not a clean result. If something outside this scan offers it to a model, check it by"
+        " hand.",
+        "",
+    ]
+    out += [f"- {_text(tool['reason'])}: {_place(tool)}" for tool in tools[:MAX_TOOLS]]
+    if len(tools) > MAX_TOOLS:
+        out.append(f"- {len(tools) - MAX_TOOLS} more are in the JSON output.")
     return out
 
 

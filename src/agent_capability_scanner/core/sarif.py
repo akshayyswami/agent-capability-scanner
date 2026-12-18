@@ -7,6 +7,8 @@ from collections.abc import Mapping
 from typing import Any
 from urllib.parse import quote
 
+from agent_capability_scanner.core.unregistered import KIND as UNREGISTERED
+
 SCHEMA = "https://json.schemastore.org/sarif-2.1.0.json"
 NAME = "agent-capability-scanner"
 HOME = "https://github.com/akshayyswami/agent-capability-scanner"
@@ -86,7 +88,13 @@ def sarif(result: Mapping[str, Any], version: str, prefix: str = "") -> dict[str
                             {
                                 "id": "not-checked",
                                 "shortDescription": {"text": "Code that could not be checked"},
-                            }
+                            },
+                            {
+                                "id": UNREGISTERED,
+                                "shortDescription": {
+                                    "text": "A tool-shaped piece of code that no model call offers"
+                                },
+                            },
                         ],
                     }
                 },
@@ -108,8 +116,10 @@ def sarif(result: Mapping[str, Any], version: str, prefix: str = "") -> dict[str
 
 
 def _notification(item: Mapping[str, Any], prefix: str) -> dict[str, Any]:
+    # An unregistered tool has a descriptor of its own, so that it can be filtered for or out.
+    descriptor = {"id": UNREGISTERED, "index": 1} if item.get("kind") == UNREGISTERED else None
     return {
-        "descriptor": {"id": "not-checked", "index": 0},
+        "descriptor": descriptor or {"id": "not-checked", "index": 0},
         "level": "warning",
         "message": {"text": _plain(f"Not checked: {item['reason']}")},
         "locations": [_location(item["file"], item["line"], None, prefix)],

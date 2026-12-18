@@ -14,6 +14,7 @@ from agent_capability_scanner.core.leaks import leaks
 from agent_capability_scanner.core.paths import Paths
 from agent_capability_scanner.core.project import TOO_LARGE, Project, Skipped
 from agent_capability_scanner.core.redact import redactions
+from agent_capability_scanner.core.unregistered import find as unregistered_tools
 
 TOO_LONG = "this function is too long for its checks to be followed, so none of them is counted"
 # Without this, a folder the analysis has nothing to say about looks like a clean one.
@@ -60,7 +61,7 @@ def scan(
         notes = [{"file": ".", "line": 0, "reason": NOTHING_TO_FOLLOW}, *notes]
     too_long = [{"file": f, "line": n, "reason": TOO_LONG} for f, n in judge.too_long()]
     notes = [*notes, *too_long]
-    result = report.output(notes)
+    result = report.output(notes, unregistered_tools(builder))
     # A limit of the scanner's own, as opposed to code that Python could not load either.
     left_out = [*project.skipped, *unread]
     # A function too long for its conditions counts: some findings are read from one.

@@ -85,6 +85,7 @@ __all__ = [
     "is_described",
     "is_model_method",
     "is_row",
+    "is_tool_decorator",
     "keeps_text",
     "merge_dicts",
     "put_entry",
@@ -176,6 +177,26 @@ UNSUPPORTED = {
     "together": "the Together SDK",
 }
 
+# Outside decorators that make a function a tool, as (package, last name): `from crewai import
+# tool` and `from crewai.tools import tool` are both `("crewai", "tool")`. Each was checked against
+# the library's documentation on 2026-12-18. Comparing the first and the last part keeps a name that
+# was shortened for a very large project.
+TOOL_DECORATORS = frozenset(
+    {
+        ("langchain_core", "tool"),
+        ("langchain", "tool"),
+        ("anthropic", "beta_tool"),
+        ("anthropic", "beta_async_tool"),
+        ("agents", "function_tool"),
+        ("agents", "tool"),
+        ("crewai", "tool"),
+        ("smolagents", "tool"),
+        ("strands", "tool"),
+        ("semantic_kernel", "kernel_function"),
+        ("claude_agent_sdk", "tool"),
+    }
+)
+
 MODEL_SUFFIXES = (
     ".chat.completions.create",
     ".responses.create",
@@ -247,6 +268,11 @@ CHAINS = {
 
 def is_described(package: str) -> bool:
     return package in DESCRIBED
+
+
+def is_tool_decorator(dotted: str) -> bool:
+    """Whether code from outside the project, used as a decorator, makes its function a tool."""
+    return (dotted.partition(".")[0], dotted.rpartition(".")[2]) in TOOL_DECORATORS
 
 
 def unsupported(dotted: str) -> str | None:

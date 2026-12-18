@@ -54,6 +54,7 @@ The 20 sample apps in `evals/fixtures/` are a regression check. The rules were w
 - M4, part 1 (done 2026-12-15): blind set of 40 programs and benchmark against agent-audit and OrthoSec (`evals/blind/`). The first run is recorded and scored again in `make check`.
 - M4, fixes after the first run (done 2026-12-16): the causes of the faults that were missed in silence. The current figure on the set is no longer a blind one.
 - M4, part 2 (done 2026-12-17): the skill that checks each finding, the Markdown report with the graph, the plugin and the GitHub Action. v0.1.0 was tagged and released on GitHub and PyPI on 2026-12-17. The skill's judgement has not been measured. The repo went public on 2026-12-17; CI passed, and the Action ran on a sample app without the upload to code scanning. On 2026-12-18 it ran from the `v0.1.0` tag in another repository with the upload on, and the finding reached code scanning.
+- After 0.1.1 (done 2026-12-18, not released): tool-shaped code that no model call offers is listed in `not_checked` (`evals/unregistered/`, decision of the same date). Acceptance test: `make evals` lists every planted tool and no twin, and the output for the sample apps and the blind set does not change.
 
 ## Distribution
 

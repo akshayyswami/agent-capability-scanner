@@ -38,6 +38,10 @@ On the sample apps the rules were written with, precision is <!-- eval:scanner.p
 
 - <!-- eval:faulty_apps -->10<!-- /eval --> apps with a planted fault and <!-- eval:clean_apps -->10<!-- /eval --> twins without it, on the OpenAI SDK, the Anthropic SDK, Bedrock, LangGraph and an MCP server.
 - <!-- eval:labels -->14<!-- /eval --> labels: <!-- eval:scanner.true_positives -->14<!-- /eval --> found, <!-- eval:scanner.false_negatives -->0<!-- /eval --> missed, <!-- eval:scanner.false_positives -->0<!-- /eval --> false findings on any app. The guard class is right for <!-- eval:scanner.guard_class_right -->14<!-- /eval --> of them and the function for <!-- eval:scanner.function_right -->14<!-- /eval -->.
+
+### Tools that nothing registers
+
+<!-- eval:unregistered.planted_apps -->10<!-- /eval --> apps with a tool that no model call offers and <!-- eval:unregistered.twin_apps -->10<!-- /eval --> twins: <!-- eval:unregistered.listed -->11<!-- /eval --> of <!-- eval:unregistered.labels -->11<!-- /eval --> planted tools are listed (<!-- eval:unregistered.shape_right -->11<!-- /eval --> with the right shape), <!-- eval:unregistered.missed -->0<!-- /eval --> are missed, and <!-- eval:unregistered.twins_listed -->0<!-- /eval --> twins are listed. Before the change none was. The apps were written by the author of the rule, so this says the rule does what it says, not how it does on other code.
 - Every label is shown by running the app, not only asserted. The model in those runs is a stand-in that obeys any instruction it reads. It shows what the code allows, not how often a real model would comply.
 
 Reproduce: `make evals`
@@ -210,6 +214,8 @@ Each risky path gets one of these:
 
 Every finding has the file and line of each step from the outside text to the side effect.
 
+Code that looks like a tool and can have a side effect, but that no model call or tool list the scanner reads offers, has no path to judge. It is not a finding. It is listed in `not_checked` with `"kind": "unregistered-tool"`, its name, and what it can do, and the Markdown report has a section for it. The shapes that count: a function decorated as a tool (LangChain, Anthropic, OpenAI Agents, CrewAI, smolagents, Strands, Semantic Kernel, Claude Agent SDK), a class on a base named `...Tool` or one with a `name` and a schema, and a function that a tool schema names when no model call is given the schema. A plain helper is not listed, whatever it does.
+
 ```
 agent-capability-scanner scan PATH                              # findings as JSON
 agent-capability-scanner scan PATH --format markdown            # a report with the graph
@@ -217,7 +223,7 @@ agent-capability-scanner scan PATH --format sarif -o out.sarif  # for code scann
 agent-capability-scanner graph PATH                             # the capability graph as JSON
 ```
 
-`scan` exits with 1 when there are findings (`--exit-zero` turns that off) and with 2 when there was no Python file to read or the scan did not finish, which `--exit-zero` does not turn off. What was not checked is in the output, also in SARIF, and the count is printed. It changes the exit code only when one of the scanner's own limits is the reason.
+`scan` exits with 1 when there are findings (`--exit-zero` turns that off) and with 2 when there was no Python file to read or the scan did not finish, which `--exit-zero` does not turn off. What was not checked is in the output, also in SARIF, and the count is printed, with a count of the unregistered tools when there are any. It changes the exit code only when one of the scanner's own limits is the reason. So a gate that reads only the exit code passes a project whose tools nothing registers: read `not_checked` too.
 
 ## Limits
 
@@ -228,6 +234,7 @@ agent-capability-scanner graph PATH                             # the capability
 - A variable keeps every value it was ever given. Guards are read in order, the values are not, so a finding can name a flow that cannot happen at run time.
 - A `for` loop is taken to run at least once. A check or a new value inside it counts for what comes after, even when it is about another name than the one looped over and the list could be empty.
 - A check on the characters of a shell command is reported as not checked: it stops shell injection, but the model may still pick the target.
+- Code that looks like a tool but that nothing registers is listed, not judged: there is no model call to follow. Only the shapes named above are read, a tool a registry elsewhere hands to a model is listed as unregistered, and a gate that reads only the exit code does not see the list.
 - Names chosen at run time (`getattr` with a computed name, `globals()`, `importlib`) and code passed to `exec` are not followed. They are listed in `not_checked`.
 - In a very large project, what a class method does with `cls` is not followed. The class methods that use it are listed in `not_checked`.
 - Secrets and personal data are recognized by the name of the variable, setting, field or column in the text of a query, and by the shape of text written in the code. A key in a field called `value` is missed, and so is what `SELECT *` returns. `print` does not count as a log.
