@@ -97,11 +97,16 @@ WRAPPERS = ("with_raw_response", "with_streaming_response")
 
 
 def wrapped(methods: Iterable[str]) -> set[str]:
-    """`messages.create` as `messages.with_raw_response.create` and with the other wrapper."""
+    """`messages.create` with a wrapper before the last name, or before the whole path.
+
+    `client.messages.with_raw_response.create` and `client.with_raw_response.messages.create` are
+    both the SDKs' own forms, and either can be held in a name on the way.
+    """
     found = set()
     for name in methods:
         head, _, last = name.rpartition(".")
         found |= {f"{head}.{wrapper}.{last}" for wrapper in WRAPPERS}
+        found |= {f"{wrapper}.{name}" for wrapper in WRAPPERS}
     return found
 
 

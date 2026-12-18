@@ -11,6 +11,7 @@ from typing import Any
 
 import pytest
 
+from agent_capability_scanner.core.interpreter import run_analysis
 from agent_capability_scanner.core.scan import scan
 
 ANTHROPIC = """
@@ -117,3 +118,35 @@ def test_a_client_made_from_a_client_is_the_same_client(derived: str) -> None:
 def test_an_openai_client_made_from_a_client_is_the_same_client() -> None:
     code = OPENAI.replace("{wrapper}", "with_options(timeout=5).chat.completions")
     assert [f["guard"] for f in found(code)["findings"]] == ["unguarded"]
+
+
+CLIENT_WRAPPERS = [
+    ("", "client.with_raw_response.messages"),
+    ("", "client.with_streaming_response.messages"),
+    ("raw = client.with_raw_response\n    ", "raw.messages"),
+    ("raw = client.with_streaming_response\n    ", "raw.messages"),
+]
+
+
+@pytest.mark.parametrize("short", [False, True])
+@pytest.mark.parametrize(("before", "wrapper"), CLIENT_WRAPPERS)
+def test_a_wrapper_on_the_client_is_read_with_long_and_short_names(
+    monkeypatch: pytest.MonkeyPatch, short: bool, before: str, wrapper: str
+) -> None:
+    """The wrapper may come before the method (`client.with_raw_response.messages.create`)."""
+    ran: list[bool] = []
+
+    def run(project: Any, *args: Any, **kwargs: Any) -> Any:
+        kwargs["short_names"] = short
+        interp = run_analysis(project, *args, **kwargs)
+        ran.append(interp.names.short)
+        return interp
+
+    monkeypatch.setattr("agent_capability_scanner.core.scan.run_analysis", run)
+    code = ANTHROPIC.replace("raw = client.{wrapper}.create", before + "raw = {wrapper}.create")
+    code = code.replace("{wrapper}", wrapper)
+    result = found(code)
+    assert ran
+    assert all(flag is short for flag in ran)
+    assert [f["guard"] for f in result["findings"]] == ["unguarded"]
+    assert result["not_checked"] == []

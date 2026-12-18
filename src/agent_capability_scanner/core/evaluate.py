@@ -345,7 +345,12 @@ class Walker(Expressions):
                     self.store(alias.asname, self.module_value(alias.name))
                 else:
                     first = alias.name.split(".")[0]
-                    self.store(first, self.module_value(first))
+                    bound = self.module_value(first)
+                    if first == self.project.root_package and self.project.resolve(alias.name):
+                        # `import agents.tools` in the folder `agents`: the bare name may be an
+                        # installed package, and the module it names is the project's own.
+                        bound |= frozenset({Mod("")})
+                    self.store(first, bound)
             return
         if stmt.level:
             base: str | None = self.project.relative(self.frame.module, stmt.level, stmt.module)
@@ -355,7 +360,12 @@ class Walker(Expressions):
             ours = self.project.resolve(base) if base else None
             for alias in stmt.names:
                 # A name that the project's own module provides is not a module of a framework.
-                if ours is not None and self.project.has(ours, alias.name):
+                # A folder without `__init__.py` may lose to an installed package: it is no proof.
+                if (
+                    ours is not None
+                    and self.project.regular(ours)
+                    and self.project.has(ours, alias.name)
+                ):
                     continue
                 # `from google import genai` names the package in the alias, not the module.
                 self._note_framework(f"{base}.{alias.name}", stmt)

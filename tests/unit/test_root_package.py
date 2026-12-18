@@ -111,3 +111,58 @@ def test_a_name_the_projects_own_package_lacks_is_still_the_sdk() -> None:
     assert SDK in reasons(scan(files))
     files["check.py"] = "from agents import Runner\n\nRunner()\n"
     assert SDK in reasons(scan(files))
+
+
+TOOLS = {
+    "__init__.py": "",
+    "tools.py": "import os\n\n\ndef go(cmd):\n    os.system(cmd)\n",
+}
+AGENT = """
+from langchain_core.tools import tool
+from langchain_openai import ChatOpenAI
+from langgraph.prebuilt import create_react_agent
+{imports}
+
+@tool
+def run(cmd: str) -> str:
+    \"\"\"Run a command.\"\"\"
+    return {call}
+
+
+agent = create_react_agent(ChatOpenAI(model="m"), [run])
+agent.invoke({"messages": [("user", open("ticket.txt").read())]})
+"""
+
+
+def effects(imports: str, call: str, package: str | None = "agents") -> list[str]:
+    main = AGENT.replace("{imports}", imports).replace("{call}", call)
+    result = scan({**TOOLS, "main.py": main}, package=package)
+    return [f["guard"] for f in result["findings"]]
+
+
+def test_a_plain_import_of_a_module_of_the_package_is_followed() -> None:
+    """`import agents.tools` and `agents.tools.go(...)`: the call runs the project's own code."""
+    assert effects("import agents.tools", "agents.tools.go(cmd)") == ["unguarded"]
+
+
+def test_the_other_forms_of_the_import_are_followed_too() -> None:
+    assert effects("import agents.tools as t", "t.go(cmd)") == ["unguarded"]
+    assert effects("from agents.tools import go", "go(cmd)") == ["unguarded"]
+    assert effects("from agents import tools", "tools.go(cmd)") == ["unguarded"]
+
+
+def test_a_plain_import_still_lists_what_the_bare_name_may_be() -> None:
+    """The bare name may be the installed package: an attribute the project lacks is not checked."""
+    main = AGENT.replace("{imports}", "import agents.tools").replace("{call}", "agents.Runner()")
+    result = scan({**TOOLS, "main.py": main}, package="agents")
+    assert reasons(result) != []
+
+
+def test_a_folder_without_init_keeps_the_sdk_note_for_from_imports() -> None:
+    """A folder without `__init__.py` does not stop an installed package of its name loading."""
+    files = {
+        "agent.py": "class Agent:\n    pass\n",
+        "run.py": "class Runner:\n    pass\n",
+        "main.py": "from agents.agent import Agent\nfrom agents.run import Runner\n",
+    }
+    assert SDK in reasons(scan({f"agents/{name}": code for name, code in files.items()}))

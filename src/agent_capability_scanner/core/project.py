@@ -229,6 +229,18 @@ class Project:
             return None
         return f"{public}.{name}"
 
+    def regular(self, module: str) -> bool:
+        """Whether Python loads `module` from the project: no folder on its way lacks `__init__.py`.
+
+        A folder without one is a namespace package, and an installed package of its name wins.
+        A `src` folder with no `__init__.py` is the usual layout and does not count.
+        """
+        parts = module.split(".")
+        first = 2 if len(parts) > 1 and parts[0] == "src" and "src" not in self.modules else 1
+        return all(
+            ".".join(parts[:depth]) in self.modules for depth in range(first, len(parts) + 1)
+        )
+
     def has(self, module: str, name: str) -> bool:
         """Whether the project's own module or folder `module` provides `name`."""
         return self.local(f"{module}.{name}") is not None or name in self._names_of(module)

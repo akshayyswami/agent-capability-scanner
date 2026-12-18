@@ -328,3 +328,13 @@ The large-file hook also skips `uv.lock`: the sample apps' frameworks push it pa
 **Alternatives.** Keep the answer of `returned` only: the demo took 9 seconds, and the same checks still come in through the other routes. Keep it for one condition at a time: 0.7 seconds, more entries. Leave the depth out of the key: an answer cut short at the limit would stand in for one that was not. A lower depth limit, which changes verdicts. A longer time limit, which leaves the scan as slow.
 
 **Accepted.** The scan holds one answer for each different question it asks, a few thousand on the demo. A lookup hashes the checks. The demo itself reports no finding and five items in `not_checked`; this entry does not change what the scan says about it.
+
+## 2026-12-18: What a fresh read of the 0.1.1 changes found
+
+**Decision.** Three gaps in the three changes of this day are closed before 0.1.1. `import agents.tools` in the folder `agents` also binds the root module of the project, next to the outside package of that name, so `agents.tools.go(...)` is followed. A name that a folder provides no longer silences the framework note when a folder on its way has no `__init__.py` (`Project.regular`). The wrappers of the SDKs are in `CHAINS` before the method too, so `client.with_raw_response.messages.create` is read when names are kept short.
+
+**Why.** A reviewer who had not seen the changes read the diff and tried hostile inputs. They found no way to make the scanner run or read code outside the folder, no stale answer from the judge's memory (128 hits recomputed from nothing, no difference), and no unescaped string in the output. They found three ways for a real call or note to go missing: the plain `import agents.tools` left the call outside the project, with only a note that a tool calls `agents`; a folder `agents/` without `__init__.py` lost the SDK note that version 0.1.0 gave for `from agents.agent import Agent`; and an alias of a wrapper was not read once a project had so many names that they are kept short. Each has a test that failed first.
+
+**Alternatives.** Bind the bare name to the project in `import agents.tools`: wrong when the folder runs as `cd agents && python main.py` and an installed package is loaded. Keep both, as `from x import y` already does for a library. Drop the skip for every folder, not only those without `__init__.py`: brings back the false SDK note for a regular package, which was the bug.
+
+**Accepted.** A bare `import agents` in a folder scanned from inside is still read as the outside package, and lists the note. A folder named like an unsupported framework, with `__init__.py`, scanned from inside and run from its parent, is read as the project. Neither changed.
