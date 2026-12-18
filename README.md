@@ -139,7 +139,7 @@ jobs:
           path: .
 ```
 
-The step fails when there are findings (`fail-on-findings: false` turns that off) and when the scan did not finish. Code that could not be checked is listed in the SARIF file and does not fail the step unless a limit of the scanner is the reason, so look at that list for a pull request that adds code you do not know. `upload: false` skips code scanning and needs no write permission. It has run on GitHub on a sample app with `upload: false`. The upload to code scanning has not been tried.
+The step fails when there are findings (`fail-on-findings: false` turns that off) and when the scan did not finish. Code that could not be checked is listed in the SARIF file and does not fail the step unless a limit of the scanner is the reason, so look at that list for a pull request that adds code you do not know. `upload: false` skips code scanning and needs no write permission. It has run on GitHub on a sample app with `upload: false`. It has also run from the `v0.1.0` tag in another repository with the upload on: the one finding reached code scanning with its file and line, and then the step failed because of it. That was one sample app, once.
 
 ## Configuration
 

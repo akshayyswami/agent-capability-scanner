@@ -7,6 +7,7 @@ All notable changes are listed here. The format follows [Keep a Changelog](https
 ### Changed
 
 - The README installs the command from PyPI.
+- The README says that the Action ran from the `v0.1.0` tag in another repository with the upload to code scanning, on one sample app.
 
 ## [0.1.0] - 2026-12-17
 
